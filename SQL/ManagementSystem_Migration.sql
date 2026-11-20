@@ -2,7 +2,9 @@
 -- Management System, tahap 1 (2026-11-19): DMS becomes an Integrated Management
 -- System. Every document belongs to one management system:
 --   QMS   Quality (ISO 9001)            active   - numbers as before
---   K3L   K3 + Lingkungan (45001+14001)  active   - Level 1-2 numbers carry "K3L"
+--   K3L   K3 + Lingkungan (45001+14001)  inactive - Level 1-2 numbers carry "K3L"; kept inactive
+--         (2026-11-20) until the K3L numbering (MN, Level 3-4) and approval are built,
+--         so no document is issued with a number the SHE guideline does not allow
 --   SMK3  SMK3 (PP 50/2012)              archive  - "SMK3", existing documents only
 --   EMS   Environment (ISO 14001)        archive  - "ENV",  existing documents only
 -- NUMBER_CODE replaces the process code (Level 2) / the year (Level 1) in the number,
@@ -44,7 +46,7 @@ GO
 MERGE dbo.TB_M_MGMT_SYSTEM AS T
 USING (VALUES
 	('QMS',  'Quality Management System',                 'ISO 9001',              NULL,   1, 1),
-	('K3L',  'K3 & Lingkungan (Safety, Health, Environment)', 'ISO 45001 + ISO 14001', 'K3L',  2, 1),
+	('K3L',  'K3 & Lingkungan (Safety, Health, Environment)', 'ISO 45001 + ISO 14001', 'K3L',  2, 0),
 	('SMK3', 'Sistem Manajemen K3',                       'PP 50/2012',            'SMK3', 3, 0),
 	('EMS',  'Environmental Management System',           'ISO 14001',             'ENV',  4, 0)
 ) AS S (CODE, NAME, STD, NUM, SORT, ACTIVE)
