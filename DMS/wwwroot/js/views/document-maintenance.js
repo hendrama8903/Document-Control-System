@@ -10,9 +10,15 @@ var gCanDelete = documentMaintenanceConfig.canDelete;
 var gLoginUser = documentMaintenanceConfig.sessionUsernameJson;
 var dpMyApprovalOnly = false;
 
+// CURRENT_APPROVER = "approver[,alternate]": an either-of-two step (Management System P4, 2026-11-20)
 function isMyApproval(row) {
     return row != null && row.STATUS == 0 && gLoginUser !== ""
-        && (row.CURRENT_APPROVER || "").toLowerCase() === gLoginUser.toLowerCase();
+        && (row.CURRENT_APPROVER || "").toLowerCase().split(',').indexOf(gLoginUser.toLowerCase()) !== -1;
+}
+
+// the approval step is the login user's: the approver, or the alternate of an either-of-two step
+function dmIsStepApprover(row) {
+    return row != null && (row["APPROVER"] === gCurrentUsername || (row["ALT_APPROVER"] && row["ALT_APPROVER"] === gCurrentUsername));
 }
 
 function updateMyApprovalButton(count) {
@@ -1304,7 +1310,8 @@ $(document).ready(function () {
     $("#btn_approvalReview").on("click", function () {
         var currentRow = getCurrentApprovalRow();
         if (currentRow != null) {
-            onApprovalForm(currentRow["WORKFLOW_SEQ"], currentRow["APPROVER"]);
+            // the alternate of an either-of-two step approves as themself (the server swaps the two)
+            onApprovalForm(currentRow["WORKFLOW_SEQ"], dmIsStepApprover(currentRow) ? gCurrentUsername : currentRow["APPROVER"]);
         }
     });
 
@@ -1475,7 +1482,7 @@ function getCurrentApprovalRow() {
 
 function isMyApprovalTurn() {
     var currentRow = getCurrentApprovalRow();
-    return currentRow != null && currentRow["APPROVER"] === gCurrentUsername;
+    return dmIsStepApprover(currentRow);
 }
 
 function escapeApprovalHtml(value) {
@@ -1775,11 +1782,13 @@ function renderApprovalStepper() {
     sortedDetail.forEach(function (row) {
         if (isCreatorSelfApproval(row, sortedDetail, approvalHeaderData)) return;
         var state = getApprovalStepState(row);
-        var mine = state === "current" && row["APPROVER"] === gCurrentUsername;
+        var mine = state === "current" && dmIsStepApprover(row);
+        // a pending either-of-two step names both; once done, the one who acted
+        var stepName = row["APPROVER_NAME"] + (row["STATUS"] == "0" && row["ALT_APPROVER_NAME"] ? " / " + row["ALT_APPROVER_NAME"] : "");
 
         steps.push({
             stepLabel: "Step " + row["WORKFLOW_SEQ"] + (row["LABEL"] ? " · " + row["LABEL"] : ""),
-            name: row["APPROVER_NAME"] + (mine ? " (You)" : ""),
+            name: stepName + (mine ? " (You)" : ""),
             date: state === "done" || state === "rejected" ? row["CHANGED_DT"] : null,
             remark: row["REMARK"],
             state: state,
@@ -2439,7 +2448,8 @@ function refreshManualNoPrefix() {
             processCode: $('#addEditProcessCode').val(),
             companyCode: $('#addEditCompanyCode').val(),
             documentDate: $('#addEditDate').val(),
-            mgmtSystem: $('#addEditMgmtSystem').val() || ""
+            mgmtSystem: $('#addEditMgmtSystem').val() || "",
+            parentDocumentCode: dmUsesParent() ? ($('#addEditParentDocument').val() || "") : ""
         },
         success: function (result) {
             if (requestSeq !== gManualNoPrefixRequestSeq) return;
@@ -2532,7 +2542,16 @@ function onChangeDocumentLevel() {
         onChangeDocumentCode();
     }
 
-    setDataSelect2WithParam("addEditDocumentCode", documentMaintenanceConfig.urls.getDocumentCodeByLevel, "- Choose -", $('#addEditDocumentLevel').val());
+    dmInitCategoryCombo();
+}
+
+// Document Code (category) list: the chosen level, and the categories of the chosen management system
+// only (P3, 2026-11-20) - QMS, K3L and ENV each have their own, even with the same code
+function dmInitCategoryCombo() {
+    var sys = ($('#addEditMgmtSystem').length && $('#addEditMgmtSystem').val()) || "QMS";
+    setDataSelect2WithParam("addEditDocumentCode",
+        documentMaintenanceConfig.urls.getDocumentCodeByLevel + "?mgmtSystem=" + encodeURIComponent(sys),
+        "- Choose -", $('#addEditDocumentLevel').val());
 }
 
 // Document No lookup for a revision. Searches the server by number or name
@@ -2978,10 +2997,10 @@ function validateAddForm() {
     req('#addEditDate');
     req('#addEditDocumentLevel');
     req('#addEditDocumentCode');
-    // a system with its own number code (K3L) has no process code, whatever the mark shows (the
-    // revision data and the system arrive in two requests, in either order)
-    var sysOwnNumber = !!(dmMgmtSystemOf($('#addEditMgmtSystem').val()) || {}).NumberCode;
-    if (markVisible('#mandatoryMarkProcessCode') && !sysOwnNumber) req('#addEditProcessCode');
+    // the process code is asked only where the system's pattern for this level uses it (QMS Level 2),
+    // whatever the mark shows (the revision data and the system arrive in two requests, in either order)
+    var usesProcess = dmNumberPattern($('#addEditDocumentLevel').val()) === "COMPANY_PROCESS";
+    if (markVisible('#mandatoryMarkProcessCode') && usesProcess) req('#addEditProcessCode');
     req('#addEditClassified');
     req('#addEditDocumentName');
     if ($('#addEditExternal').is(':checked')) {
@@ -3141,6 +3160,10 @@ function addEditData() {
         // Management System of a new document (2026-11-19); a revision keeps its own on the server
         if ($('#addEditDocumentType').val() == "01") {
             data.append("MGMT_SYSTEM", $('#addEditMgmtSystem').val());
+            // its parent document, where the level is numbered from one (P2, 2026-11-20; optional)
+            if (dmUsesParent() && $('#addEditParentDocument').val()) {
+                data.append("PARENT_DOCUMENT_CODE", $('#addEditParentDocument').val());
+            }
         }
 
         if (documentNo != null && documentNo != "null" && documentNo != "") {
@@ -3433,6 +3456,7 @@ function reset() {
     $('#addEditManualNoGroup').addClass('hide');
     $('#addEditManualSeqNo').val('');
     $('#addEditManualNoPrefix').text('-');
+    if (typeof dmClearParentDocument === "function") dmClearParentDocument();
 }
 
 function setValueFromLogin() {
@@ -4180,23 +4204,88 @@ function dmInitMgmtSystemSelect2() {
     });
 }
 
-function applyMgmtSystemRules() {
+// The number pattern of a level in the chosen system (P2, 2026-11-20): COMPANY_YEAR,
+// COMPANY_PROCESS, COMPANY_SYSTEM, DEPARTMENT or PARENT. No system yet = the QMS pattern.
+var DM_QMS_PATTERNS = ["COMPANY_YEAR", "COMPANY_PROCESS", "DEPARTMENT", "DEPARTMENT"];
+function dmNumberPattern(level) {
+    var i = parseInt(level, 10) - 1;
+    if (!(i >= 0 && i < 4)) return null;
     var sys = dmMgmtSystemOf($('#addEditMgmtSystem').val());
-    var ownNumber = !!(sys && sys.NumberCode);
-    if (String($('#addEditDocumentLevel').val()) == "2" && ownNumber) {
+    return (sys && sys.Patterns && sys.Patterns[i]) || DM_QMS_PATTERNS[i];
+}
+
+// a new document (not a revision, not the Edit of a draft) whose level is numbered from a parent
+function dmUsesParent() {
+    return $('#addEditDocumentType').val() == "01" && gScreenMode !== 'EDIT'
+        && dmNumberPattern($('#addEditDocumentLevel').val()) === "PARENT";
+}
+
+function applyMgmtSystemRules() {
+    var level = String($('#addEditDocumentLevel').val());
+    if (level == "2" && dmNumberPattern(level) !== "COMPANY_PROCESS") {
         // the system code replaces the process code in the number
         $('#mandatoryMarkProcessCode').hide();
         if ($('#addEditDocumentType').val() == "01") {
             $('#addEditProcessCode').val(null).trigger('change.select2').prop('disabled', true);
         }
     }
+    // a form numbered from its parent shows the parent where Process Code would be (never used at that level)
+    var usesParent = dmUsesParent();
+    $('#adfProcessCodeGroup').toggle(!usesParent);
+    $('#adfParentDocumentGroup').toggle(usesParent);
+    if (!usesParent) dmClearParentDocument();
     refreshManualNoPrefix();
+}
+
+function dmClearParentDocument() {
+    var $p = $('#addEditParentDocument');
+    if ($p.find('option').length) $p.find('option').remove().end().trigger('change.select2');
+}
+
+// Parent Document lookup: Level 2-3 documents of the chosen system, by number or name (optional)
+function dmInitParentDocumentLookup() {
+    var $p = $('#addEditParentDocument');
+    if (!$p.length || $p.data('select2')) return;
+    var $modal = $p.closest('.modal');
+    $p.select2({
+        ajax: {
+            url: documentMaintenanceConfig.urls.getParentDocuments,
+            dataType: 'json',
+            delay: 300,
+            data: function (params) { return { mgmtSystem: $('#addEditMgmtSystem').val() || "", q: params.term || "" }; },
+            processResults: function (data) { return { results: (data && data.items) || [] }; }
+        },
+        allowClear: true,
+        placeholder: "- No parent -",
+        width: '100%',
+        dropdownParent: $modal.length ? $modal : $(document.body),
+        language: {
+            noResults: function () { return "No Level 2-3 document in this system"; },
+            searching: function () { return "Searching..."; }
+        },
+        templateResult: function (item) {
+            if (item.loading || !item.id) return item.text;
+            var $row = $('<div class="parent-lookup-item"></div>');
+            var $code = $('<div class="parent-lookup-code"></div>').text(item.text).appendTo($row);
+            if (item.pending) $('<span class="parent-lookup-pending"></span>').text('awaiting approval').appendTo($code);
+            $('<div class="parent-lookup-name"></div>').text('Level ' + item.level + (item.name ? '  ·  ' + item.name : '')).appendTo($row);
+            return $row;
+        },
+        templateSelection: function (item) { return item.text; }
+    }).on('change', refreshManualNoPrefix);
 }
 
 $(document).ready(function () {
     if (!$('#addEditMgmtSystem').length) return;
     loadMgmtSystemOptions();
+    dmInitParentDocumentLookup();
     $('#addEditMgmtSystem').on('change', function () {
+        dmClearParentDocument();   // a parent belongs to one system
+        // a category belongs to one system too (P3): a new document picks it again from this system's list
+        if ($('#addEditDocumentType').val() == "01" && gScreenMode !== 'EDIT') {
+            $('#addEditDocumentCode').find('option').remove().end().val(null).trigger('change');   // dependants (approval preview, related division) follow
+            dmInitCategoryCombo();
+        }
         // back to a QMS-type system: Level 2 asks the process code again
         if (String($('#addEditDocumentLevel').val()) == "2" && $('#addEditDocumentType').val() == "01") {
             $('#addEditProcessCode').prop('disabled', false);

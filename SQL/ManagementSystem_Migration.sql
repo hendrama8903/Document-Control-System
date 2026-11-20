@@ -6,7 +6,7 @@
 --         (2026-11-20) until the K3L numbering (MN, Level 3-4) and approval are built,
 --         so no document is issued with a number the SHE guideline does not allow
 --   SMK3  SMK3 (PP 50/2012)              archive  - "SMK3", existing documents only
---   EMS   Environment (ISO 14001)        archive  - "ENV",  existing documents only
+--   ENV   Environment (ISO 14001)        inactive - "ENV"; the successor of EMS (renamed by P3, 2026-11-20)
 -- NUMBER_CODE replaces the process code (Level 2) / the year (Level 1) in the number,
 -- e.g. HMMI/PRO/K3L/006 (Master List PROSEDUR.xlsx). NULL = the QMS pattern.
 -- TB_M_MGMT_SYSTEM_USER: who may create documents of a system (CREATOR; none listed =
@@ -48,7 +48,7 @@ USING (VALUES
 	('QMS',  'Quality Management System',                 'ISO 9001',              NULL,   1, 1),
 	('K3L',  'K3 & Lingkungan (Safety, Health, Environment)', 'ISO 45001 + ISO 14001', 'K3L',  2, 0),
 	('SMK3', 'Sistem Manajemen K3',                       'PP 50/2012',            'SMK3', 3, 0),
-	('EMS',  'Environmental Management System',           'ISO 14001',             'ENV',  4, 0)
+	('ENV',  'Environment',                               'ISO 14001:2015',        'ENV',  4, 0)
 ) AS S (CODE, NAME, STD, NUM, SORT, ACTIVE)
 ON T.MGMT_SYSTEM_CODE = S.CODE
 WHEN NOT MATCHED THEN

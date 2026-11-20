@@ -80,5 +80,9 @@ namespace DMS.Models.DB
         // Management System of a new document (QMS / K3L / ..., 2026-11-19); a revision keeps its own
         [NotMapped]
         public string? MGMT_SYSTEM { get; set; }
+        // Parent document of a Level 4 form whose system numbers it from a parent (K3L,
+        // HMMI/FR/K3L/PRO-001/001; Management System P2, 2026-11-20). Optional; a revision keeps its own.
+        [NotMapped]
+        public string? PARENT_DOCUMENT_CODE { get; set; }
     }
 }

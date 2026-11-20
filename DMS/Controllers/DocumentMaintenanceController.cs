@@ -186,8 +186,11 @@ namespace DMS.Controllers
                         .ToList()
                     : new List<string>();
 
+                // template files are named by their key: QMS the code, other systems SYSTEM_CODE (P3)
+                var categorySystems = Services.MgmtSystemService.CategorySystems(db);
                 var nameByCode = documentMasterRepo.Search(new DocumentMaster(), db, null, null)
-                    .GroupBy(x => x.DOCUMENT_CODE)
+                    .GroupBy(x => Services.MgmtSystemService.TemplateKey(
+                        x.DOCUMENT_ID != null && categorySystems.TryGetValue(x.DOCUMENT_ID.Value, out var cs) ? cs : "QMS", x.DOCUMENT_CODE))
                     .ToDictionary(g => g.Key, g => g.First().DOCUMENT_NAME);
 
                 var list = files.Select(f =>
@@ -637,13 +640,16 @@ namespace DMS.Controllers
                     pageInt = 1;
                 }
 
-                IList<DocumentMaster> dataList = documentMasterRepo.Search(oDocumentMaster, db, pageInt, int.Parse(pageLimit))
-                    .GroupBy(x => x.DOCUMENT_CODE).Select(x => x.First()).ToList();
+                // one entry per category: a code may repeat across management systems (P3, 2026-11-20),
+                // so a non-QMS category shows its system (K3L · PRO)
+                IList<DocumentMaster> dataList = documentMasterRepo.Search(oDocumentMaster, db, pageInt, int.Parse(pageLimit));
+                var categorySystems = Services.MgmtSystemService.CategorySystems(db);
 
                 var list = new List<Select2>();
                 foreach (var data in dataList)
                 {
-                    list.Add(new Select2() { text = data.DOCUMENT_CODE, id = string.Concat(data.DOCUMENT_ID.ToString(), "|", data.LEVEL.ToString()) });
+                    string system = data.DOCUMENT_ID != null && categorySystems.TryGetValue(data.DOCUMENT_ID.Value, out var s) ? s : "QMS";
+                    list.Add(new Select2() { text = Services.MgmtSystemService.CategoryLabel(system, data.DOCUMENT_CODE), id = string.Concat(data.DOCUMENT_ID.ToString(), "|", data.LEVEL.ToString()) });
                 }
                 return Json(new { status = true, items = list });
             }
@@ -653,7 +659,8 @@ namespace DMS.Controllers
             }
         }
 
-        public JsonResult GetDocumentCodeByLevel(string q, string pageLimit, string page, string param)
+        // mgmtSystem (P3, 2026-11-20): only the categories of the system chosen in the form
+        public JsonResult GetDocumentCodeByLevel(string q, string pageLimit, string page, string param, string mgmtSystem = null)
         {
             try
             {
@@ -667,6 +674,9 @@ namespace DMS.Controllers
                 if (param != null)
                     oDocumentMaster.LEVEL = int.Parse(param);
 
+                if (!string.IsNullOrWhiteSpace(mgmtSystem))
+                    oDocumentMaster.MGMT_SYSTEM = mgmtSystem.Trim();
+
                 int result, pageInt;
 
                 if (int.TryParse(page, out result))
@@ -678,13 +688,16 @@ namespace DMS.Controllers
                     pageInt = 1;
                 }
 
-                IList<DocumentMaster> dataList = documentMasterRepo.Search(oDocumentMaster, db, pageInt, int.Parse(pageLimit))
-                    .GroupBy(x => x.DOCUMENT_CODE).Select(x => x.First()).ToList();
+                // one entry per category: a code may repeat across management systems (P3, 2026-11-20),
+                // so a non-QMS category shows its system (K3L · PRO)
+                IList<DocumentMaster> dataList = documentMasterRepo.Search(oDocumentMaster, db, pageInt, int.Parse(pageLimit));
+                var categorySystems = Services.MgmtSystemService.CategorySystems(db);
 
                 var list = new List<Select2>();
                 foreach (var data in dataList)
                 {
-                    list.Add(new Select2() { text = data.DOCUMENT_CODE, id = string.Concat(data.DOCUMENT_ID.ToString(), "|", data.LEVEL.ToString()) });
+                    string system = data.DOCUMENT_ID != null && categorySystems.TryGetValue(data.DOCUMENT_ID.Value, out var s) ? s : "QMS";
+                    list.Add(new Select2() { text = Services.MgmtSystemService.CategoryLabel(system, data.DOCUMENT_CODE), id = string.Concat(data.DOCUMENT_ID.ToString(), "|", data.LEVEL.ToString()) });
                 }
                 return Json(new { status = true, items = list });
             }
@@ -707,12 +720,14 @@ namespace DMS.Controllers
         }
 
         public JsonResult GetManualNoPrefix(int? levelCode, string division, int? departmentId, string sectionCode,
-            int? documentId, string processCode, string companyCode, DateTime? documentDate, string mgmtSystem = null)
+            int? documentId, string processCode, string companyCode, DateTime? documentDate, string mgmtSystem = null,
+            string parentDocumentCode = null)
         {
             try
             {
                 string prefix = documentMaintenanceRepo.GetManualNoPrefix(
-                    levelCode, division, departmentId, sectionCode, documentId, processCode, companyCode, documentDate, db, mgmtSystem);
+                    levelCode, division, departmentId, sectionCode, documentId, processCode, companyCode, documentDate, db, mgmtSystem,
+                    parentDocumentCode);
 
                 if (string.IsNullOrEmpty(prefix))
                 {
@@ -733,6 +748,14 @@ namespace DMS.Controllers
         {
             if (GetLoginUsername() == null) return Json(new { status = false, message = "Session expired." });
             return Json(new { status = true, items = Services.MgmtSystemService.CreatableSystems(db, GetLoginUsername()) });
+        }
+
+        /// <summary>Parent documents a new Level 4 form of this system may be numbered from (P2, 2026-11-20).</summary>
+        [HttpGet]
+        public JsonResult GetParentDocuments(string mgmtSystem, string q)
+        {
+            if (GetLoginUsername() == null) return Json(new { status = false, message = "Session expired." });
+            return Json(new { status = true, items = Services.MgmtSystemService.ParentDocuments(db, mgmtSystem, q) });
         }
 
         /// <summary>The management system of the document being revised (it keeps it).</summary>
@@ -1122,7 +1145,11 @@ namespace DMS.Controllers
 
                     if (approvalDetail != null)
                     {
-                        User user = UserRepo.Instance.GetByKey(new User { USERNAME = approvalDetail.APPROVER }, db);
+                        // an either-of-two step (P4, 2026-11-20) asks the alternate too
+                        foreach (string recipient in new[] { approvalDetail.APPROVER, approvalDetail.ALT_APPROVER }
+                                     .Where(u => !string.IsNullOrEmpty(u)).Distinct(StringComparer.OrdinalIgnoreCase))
+                        {
+                        User user = UserRepo.Instance.GetByKey(new User { USERNAME = recipient }, db);
                         if (user != null)
                         {
                             DateTime date = (DateTime)documentMaintenance.DOCUMENT_DATE;
@@ -1181,6 +1208,7 @@ namespace DMS.Controllers
                             {
                                 _hubContext.Clients.Group(user.USERNAME).SendAsync("ReceiveMessage", "New document approval request, check notification!");
                             }
+                        }
                         }
                     }
                 }
@@ -3740,6 +3768,23 @@ namespace DMS.Controllers
                     approval = approvalDetails
                         .OrderBy(x => x.WORKFLOW_SEQ)
                         .FirstOrDefault(x => GetUser(x.APPROVER)?.POSITION_ID == boxPositionId);
+
+                    // An appointed position (Ketua P2K3 ..., Management System P4, 2026-11-20) is nobody's
+                    // structural position: its box takes the step signed by a holder of that appointment,
+                    // and prints the role name instead of the holder's own position.
+                    if (approval == null)
+                    {
+                        foreach (ApprovalDetail appointedStep in approvalDetails.OrderBy(x => x.WORKFLOW_SEQ))
+                        {
+                            string roleName = Services.AppointmentService.HeldPositionName(db, appointedStep.APPROVER, boxPositionId.Value);
+                            if (roleName == null) continue;
+                            var fill = Fill(GetUser(appointedStep.APPROVER),
+                                "1".Equals(appointedStep.STATUS) ? Services.SignatureService.KindApproval : null,
+                                appointedStep.APPROVAL_DETAIL_ID?.ToString());
+                            if (fill != null) fill.PositionName = roleName;
+                            return fill;
+                        }
+                    }
                 }
 
                 return approval == null ? null : Fill(GetUser(approval.APPROVER),

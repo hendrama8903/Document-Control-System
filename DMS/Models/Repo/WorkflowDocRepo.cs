@@ -111,10 +111,11 @@ namespace DMS.Models.Repo
                 new SqlParameter ( "@LOGIN_USER", loginUser ),
                 returnMsg,
                 new SqlParameter ( "@IS_MANDATORY", data.IS_MANDATORY == true ),
-                new SqlParameter ( "@LABEL", CheckNullValue(data.LABEL) )
+                new SqlParameter ( "@LABEL", CheckNullValue(data.LABEL) ),
+                new SqlParameter ( "@ALT_POSITION_ID", CheckNullValue(data.ALT_POSITION_ID) )
             };
 
-            string query = "EXEC @RETURN_VAL = [dbo].[sp_Workflow_DocInsertDetail] @WORKFLOW_DOC_ID, @WORKFLOW_SEQ, @POSITION_ID, @LOGIN_USER, @RETURN_MSG OUTPUT, @IS_MANDATORY = @IS_MANDATORY, @LABEL = @LABEL";
+            string query = "EXEC @RETURN_VAL = [dbo].[sp_Workflow_DocInsertDetail] @WORKFLOW_DOC_ID, @WORKFLOW_SEQ, @POSITION_ID, @LOGIN_USER, @RETURN_MSG OUTPUT, @IS_MANDATORY = @IS_MANDATORY, @LABEL = @LABEL, @ALT_POSITION_ID = @ALT_POSITION_ID";
             int affectedRow = db.Database.ExecuteSqlRaw(query, param.ToArray());
 
             DBResult result = new DBResult(Convert.ToBoolean(returnVal.Value), returnMsg.Value.ToString());

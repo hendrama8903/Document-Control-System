@@ -224,10 +224,13 @@ namespace DMS.Controllers
                 {
                     return Json(new { status = true, items = new List<Select2>() });
                 }
+                // a code may repeat across management systems (P3, 2026-11-20): non-QMS ones show their system
+                var categorySystems = Services.MgmtSystemService.CategorySystems(db);
+                string SystemOf(DocumentMaster m) => m.DOCUMENT_ID != null && categorySystems.TryGetValue(m.DOCUMENT_ID.Value, out var s) ? s : "QMS";
                 var list = DocumentMasterRepo.Instance.Search(new DocumentMaster { LEVEL = level }, db, null, null)
                     .Where(m => m.LEVEL == level)
-                    .OrderBy(m => m.DOCUMENT_CODE)
-                    .Select(m => new Select2 { id = m.DOCUMENT_ID.ToString(), text = m.DOCUMENT_CODE + " - " + m.DOCUMENT_NAME })
+                    .OrderBy(m => SystemOf(m) == "QMS" ? "" : SystemOf(m)).ThenBy(m => m.DOCUMENT_CODE)
+                    .Select(m => new Select2 { id = m.DOCUMENT_ID.ToString(), text = Services.MgmtSystemService.CategoryLabel(SystemOf(m), m.DOCUMENT_CODE + " - " + m.DOCUMENT_NAME) })
                     .Where(s => string.IsNullOrWhiteSpace(q) || s.text.Contains(q, StringComparison.OrdinalIgnoreCase))
                     .ToList();
                 return Json(new { status = true, items = Page(list, pageLimit, page) });

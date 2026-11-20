@@ -15,29 +15,18 @@ CREATE OR ALTER PROCEDURE [dbo].[sp_DocumentMaintenance_GetManualNoPrefix]
 	@PROCESS_CODE varchar(50),
 	@COMPANY_CODE varchar(50),
 	@DOCUMENT_DATE datetime,
-	@MGMT_SYSTEM varchar(10) = NULL   -- 2026-11-19: K3L etc. put their number code in place of year / process code
+	@MGMT_SYSTEM varchar(10) = NULL,          -- 2026-11-19: the document's management system
+	@PARENT_DOCUMENT_CODE varchar(25) = NULL  -- P2 2026-11-20: parent of a Level 4 form (K3L)
 AS
 BEGIN
-	DECLARE @DEPARTMENT_CODE VARCHAR(50), @DOC_CODE VARCHAR(50), @vDocNo VARCHAR(50), @vYear NUMERIC;
+	-- P2 (2026-11-20): the same prefix as sp_generate_doc_no, from the system's pattern per level
+	-- (dbo.fn_DocumentNumber_Prefix). NULL = a part the pattern needs is not filled in yet.
+	DECLARE @DEPARTMENT_CODE VARCHAR(50), @DOC_CODE VARCHAR(50);
 
 	SET @DEPARTMENT_CODE = (SELECT DEPARTMENT_CODE FROM TB_M_DEPARTMENT WHERE DEPARTMENT_ID = @DEPARTMENT_ID);
 	SET @DOC_CODE = (SELECT DOCUMENT_CODE FROM TB_M_DOCUMENT WHERE DOCUMENT_ID = @DOCUMENT_ID);
-	DECLARE @SYS_NUMBER VARCHAR(10) = (SELECT NULLIF(NUMBER_CODE, '') FROM TB_M_MGMT_SYSTEM WHERE MGMT_SYSTEM_CODE = @MGMT_SYSTEM);
 
-	IF @LEVEL_CODE = 1
-	BEGIN
-		SET @vYear = YEAR(@DOCUMENT_DATE);
-		SET @vDocNo = @COMPANY_CODE + '/' + @DOC_CODE + '/' + ISNULL(@SYS_NUMBER, CAST(@vYear AS VARCHAR));
-	END
-	ELSE IF @LEVEL_CODE = 2
-	BEGIN
-		SET @vDocNo = @COMPANY_CODE + '/' + @DOC_CODE + '/' + ISNULL(@SYS_NUMBER, @PROCESS_CODE);
-	END
-	ELSE IF @LEVEL_CODE IN (3, 4)
-	BEGIN
-		SET @vDocNo = @DIVISION + '/' + @DOC_CODE + '-' + @DEPARTMENT_CODE + '-' + @SECTION_CODE;
-	END
-
-	SELECT @vDocNo AS PREFIX;
+	SELECT dbo.fn_DocumentNumber_Prefix(@LEVEL_CODE, ISNULL(NULLIF(@MGMT_SYSTEM, ''), 'QMS'), @COMPANY_CODE, @DOC_CODE,
+		@PROCESS_CODE, @DIVISION, @DEPARTMENT_CODE, @SECTION_CODE, @DOCUMENT_DATE, @PARENT_DOCUMENT_CODE) AS PREFIX;
 END
 GO

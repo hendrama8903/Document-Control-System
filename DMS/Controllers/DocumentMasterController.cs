@@ -82,6 +82,10 @@ namespace DMS.Controllers
                 });
             ViewData["TemplateInfo"] = System.Text.Json.JsonSerializer.Serialize(templateInfo);
 
+            // the management systems a category may belong to (P3, 2026-11-20)
+            ViewData["MgmtSystems"] = System.Text.Json.JsonSerializer.Serialize(
+                MgmtSystemService.AllSystems(db).Select(s => new { code = s.Code, name = s.Name }));
+
             return View();
         }
 
@@ -90,6 +94,11 @@ namespace DMS.Controllers
             try
             {
                 DocumentMaster result = documentMasterRepo.GetByKey(data, db);
+                if (result != null)
+                {
+                    result.MGMT_SYSTEM = MgmtSystemService.CategorySystem(db, result.DOCUMENT_ID);
+                    result.TEMPLATE_KEY = MgmtSystemService.TemplateKey(result.MGMT_SYSTEM, result.DOCUMENT_CODE);
+                }
                 return Json(new { status = true, data = result });
             }
             catch (Exception ex)
@@ -177,6 +186,12 @@ namespace DMS.Controllers
                         return Json(new { status = false, message = "Invalid document code." });
                     }
 
+                    // P3 (2026-11-20): the file is named per system (QMS: PRO, K3L: K3L_PRO); a new category
+                    // takes the system chosen in the form, an existing one keeps its own
+                    string system = screenMode == "ADD" ? (string.IsNullOrWhiteSpace(data.MGMT_SYSTEM) ? "QMS" : data.MGMT_SYSTEM.Trim())
+                        : MgmtSystemService.CategorySystem(db, data.DOCUMENT_ID);
+                    string templateKey = MgmtSystemService.TemplateKey(system, code);
+
                     // Pemeriksaan penanda pengesahan (DCS_) - error menolak simpan, peringatan
                     // tidak (lihat CheckTemplate untuk cek langsung saat file dipilih di form).
                     TemplateMarkerService.Report report = AnalyzeTemplateFile(file, data.DOCUMENT_ID, data.LEVEL);
@@ -198,14 +213,14 @@ namespace DMS.Controllers
                     foreach (string otherExt in new[] { ".xls", ".xlsx" })
                     {
                         if (otherExt == extension) continue;
-                        string otherPath = Path.Combine(templateFolder, code + otherExt);
+                        string otherPath = Path.Combine(templateFolder, templateKey + otherExt);
                         if (System.IO.File.Exists(otherPath))
                         {
                             System.IO.File.Delete(otherPath);
                         }
                     }
 
-                    string finalPath = Path.Combine(templateFolder, code + extension);
+                    string finalPath = Path.Combine(templateFolder, templateKey + extension);
                     using (var stream = new FileStream(finalPath, FileMode.Create))
                     {
                         file.CopyTo(stream);
@@ -304,7 +319,7 @@ namespace DMS.Controllers
         // DownloadTemplate/GeneratePengesahanPdf). null kalau kode tidak valid / file tidak ada.
         private string FindSavedTemplate(string code)
         {
-            if (string.IsNullOrWhiteSpace(code) || !System.Text.RegularExpressions.Regex.IsMatch(code, "^[A-Za-z0-9]+$")) return null;
+            if (string.IsNullOrWhiteSpace(code) || !System.Text.RegularExpressions.Regex.IsMatch(code, "^[A-Za-z0-9_]+$")) return null;   // a template key: PRO or K3L_PRO (P3)
             string folder = Path.Combine(Environment.WebRootPath, "document", "Template");
             return new[] { ".xls", ".xlsx" }
                 .Select(ext => Path.Combine(folder, code + ext))
@@ -461,7 +476,7 @@ namespace DMS.Controllers
 
             try
             {
-                if (string.IsNullOrWhiteSpace(code) || !System.Text.RegularExpressions.Regex.IsMatch(code, "^[A-Za-z0-9]+$"))
+                if (string.IsNullOrWhiteSpace(code) || !System.Text.RegularExpressions.Regex.IsMatch(code, "^[A-Za-z0-9_]+$"))
                 {
                     return Json(new { status = false, message = "Invalid document code." });
                 }
@@ -570,7 +585,7 @@ namespace DMS.Controllers
         // Cek .xls dulu baru .xlsx (PDM & PRO ditambahkan sebagai .xlsx 2026-08-18).
         public IActionResult DownloadTemplate(string code)
         {
-            if (string.IsNullOrWhiteSpace(code) || !System.Text.RegularExpressions.Regex.IsMatch(code, "^[A-Za-z0-9]+$"))
+            if (string.IsNullOrWhiteSpace(code) || !System.Text.RegularExpressions.Regex.IsMatch(code, "^[A-Za-z0-9_]+$"))
             {
                 return NotFound();
             }

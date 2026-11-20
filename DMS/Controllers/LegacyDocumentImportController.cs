@@ -123,18 +123,22 @@ namespace DMS.Controllers
                 noteLine2.CreateCell(0).SetCellValue("File Name is required only on the row with the highest Revision for that Document Code (it becomes the active document). Older revision rows may leave File Name blank.");
                 IRow noteLine3 = referenceSheet.CreateRow(refRow++);
                 IRow noteLine4 = referenceSheet.CreateRow(refRow++);
-                noteLine4.CreateCell(0).SetCellValue("Management System (optional): QMS, K3L, SMK3 or EMS. Empty = read from the number (HMMI/PRO/K3L/006 -> K3L, /SMK3/ -> SMK3, /ENV/ -> EMS), otherwise QMS.");
+                noteLine4.CreateCell(0).SetCellValue("Management System (optional): QMS, K3L, ENV or SMK3. Empty = read from the number (HMMI/PRO/K3L/006 -> K3L, /ENV/ -> ENV, /SMK3/ -> SMK3), otherwise QMS. The Category Code is one of that system (SMK3: the QMS ones).");
                 noteLine3.CreateCell(0).SetCellValue("Distribution (optional, latest revision row only): departments that already hold the document and the date they received it, e.g. \"APP:12-04-2017; INF:12-04-2017\". The document is then registered in P4D as sent and acknowledged on that date.");
                 refRow += 1;
 
                 IRow catTitle = referenceSheet.CreateRow(refRow++);
                 catTitle.CreateCell(0).SetCellValue("Category Code");
                 catTitle.CreateCell(1).SetCellValue("Category Name");
+                catTitle.CreateCell(2).SetCellValue("Management System");
+                // a code may repeat across systems (P3, 2026-11-20): the system says which one
+                var refCategorySystems = Services.MgmtSystemService.CategorySystems(db);
                 foreach (DocumentMaster category in categories)
                 {
                     IRow row = referenceSheet.CreateRow(refRow++);
                     row.CreateCell(0).SetCellValue(category.DOCUMENT_CODE);
                     row.CreateCell(1).SetCellValue(category.DOCUMENT_NAME);
+                    row.CreateCell(2).SetCellValue(category.DOCUMENT_ID != null && refCategorySystems.TryGetValue(category.DOCUMENT_ID.Value, out var rs) ? rs : "QMS");
                 }
 
                 refRow += 2;
@@ -394,11 +398,15 @@ namespace DMS.Controllers
                     IList<DepartmentMaster> departments = departmentMasterRepo.Search(new DepartmentMaster(), db, null, null);
                     IList<MSystem> classifications = mSystemRepo.Search(new MSystem { SYSTEM_TYPE = "CLASSIFIED" }, db, null, null);
                     var mgmtSystems = Services.MgmtSystemService.AllSystems(db);
+                    // the system of each category (P3, 2026-11-20): a Category Code is looked up in the row's system
+                    var categorySystems = Services.MgmtSystemService.CategorySystems(db);
+                    foreach (DocumentMaster category in categories)
+                        category.MGMT_SYSTEM = category.DOCUMENT_ID != null && categorySystems.TryGetValue(category.DOCUMENT_ID.Value, out var cs) ? cs : "QMS";
 
                     foreach (LegacyDocumentImportRow row in rows)
                     {
+                        ResolveMgmtSystem(row, mgmtSystems);   // first: the category depends on it
                         ValidateRow(row, zipEntries, categories, divisions, departments, classifications);
-                        ResolveMgmtSystem(row, mgmtSystems);
                     }
 
                     string DistributionText(LegacyDocumentImportRow r) =>
@@ -776,10 +784,15 @@ namespace DMS.Controllers
             }
             else
             {
-                DocumentMaster category = categories.FirstOrDefault(x => string.Equals(x.DOCUMENT_CODE, row.CategoryCode, StringComparison.OrdinalIgnoreCase));
+                // P3 (2026-11-20): the category of the row's own system; an archived system without
+                // categories of its own (SMK3) takes the QMS one, as every import did before P3
+                string rowSystem = string.IsNullOrEmpty(row.ResolvedMgmtSystem) ? "QMS" : row.ResolvedMgmtSystem;
+                var sameCode = categories.Where(x => string.Equals(x.DOCUMENT_CODE, row.CategoryCode, StringComparison.OrdinalIgnoreCase)).ToList();
+                DocumentMaster category = sameCode.FirstOrDefault(x => x.MGMT_SYSTEM == rowSystem)
+                    ?? (categories.Any(x => x.MGMT_SYSTEM == rowSystem) ? null : sameCode.FirstOrDefault(x => (x.MGMT_SYSTEM ?? "QMS") == "QMS"));
                 if (category == null)
                 {
-                    row.AddError("Category Code '" + row.CategoryCode + "' does not match any Document Category.");
+                    row.AddError("Category Code '" + row.CategoryCode + "' does not match any Document Category of " + rowSystem + ".");
                 }
                 else
                 {

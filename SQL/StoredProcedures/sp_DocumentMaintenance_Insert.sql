@@ -47,7 +47,11 @@ CREATE OR ALTER PROCEDURE [dbo].[sp_DocumentMaintenance_Insert]
 		@RENUMBER BIT = 0,
 		-- Management System (2026-11-19): QMS / K3L / ... of a new document; a revision keeps the
 		-- system of the document it revises. Last parameter, by name.
-		@MGMT_SYSTEM VARCHAR(10) = NULL
+		@MGMT_SYSTEM VARCHAR(10) = NULL,
+		-- Management System P2 (2026-11-20): the parent document (PRO / SOP / IK / ACU) of a new
+		-- document whose level the system numbers from a parent (K3L Level 4: HMMI/FR/K3L/PRO-001/001).
+		-- Optional: without it the number is HMMI/FR/K3L/001. A revision keeps its parent. Last, by name.
+		@PARENT_DOCUMENT_CODE VARCHAR(25) = NULL
 AS
 BEGIN TRY
 	DECLARE @PROCESS_ID BIGINT
@@ -61,6 +65,8 @@ BEGIN TRY
 	, @SYS_CODE varchar(10)
 	, @SYS_NUMBER varchar(10)
 	, @SYS_ACTIVE bit
+	, @SYS_PATTERN varchar(20)
+	, @rev_PARENT varchar(25)
 
 	EXEC sp_StartLog @PROCESS_ID OUTPUT, 'Document Maintenance', 'Insert', @LOCATION, @CREATED_BY
 
@@ -80,6 +86,8 @@ BEGIN TRY
 		WHERE DOCUMENT_CODE = @DOCUMENT_CODE AND ISNULL(DELETE_FLAG, 0) = 0 ORDER BY REVISION DESC;
 	SET @SYS_CODE = ISNULL(NULLIF(@SYS_CODE, ''), ISNULL(NULLIF(@MGMT_SYSTEM, ''), 'QMS'));
 	SELECT @SYS_NUMBER = NULLIF(NUMBER_CODE, ''), @SYS_ACTIVE = IS_ACTIVE FROM TB_M_MGMT_SYSTEM WHERE MGMT_SYSTEM_CODE = @SYS_CODE;
+	-- how this system numbers this level (P2, 2026-11-20)
+	SET @SYS_PATTERN = dbo.fn_MgmtSystem_NumberPattern(@SYS_CODE, @LEVEL_CODE);
 	IF @SYS_ACTIVE IS NULL
 	BEGIN
 		SET @RETURN_MSG = 'ERROR: Unknown management system ' + @SYS_CODE;
@@ -156,8 +164,8 @@ BEGIN TRY
 			RETURN 0;
 		END
 
-		-- the process code is part of a QMS Level 2 number; other systems use their own code
-		IF @LEVEL_CODE = '2' AND @SYS_NUMBER IS NULL
+		-- the process code is part of the number only where the system's pattern for this level uses it (QMS Level 2)
+		IF @SYS_PATTERN = 'COMPANY_PROCESS'
 		BEGIN
 			IF @PROCESS_CODE IS NULL OR LEN(@PROCESS_CODE) < 1
 			BEGIN
@@ -223,6 +231,7 @@ BEGIN TRY
 	BEGIN
 		SELECT @rev_DOCUMENT_TRANSACTION_ID = DOCUMENT_TRANSACTION_ID
 			,@rev_DOCUMENT_ID = DOCUMENT_ID, @rev_REVISION = REVISION, @rev_STATUS = STATUS, @rev_PREVIOUS_CODE = PREVIOUS_DOCUMENT_CODE
+			,@rev_PARENT = PARENT_DOCUMENT_CODE
 		FROM TB_R_DOCUMENT
 		WHERE DOCUMENT_CODE = @DOCUMENT_CODE ORDER BY REVISION DESC
 
@@ -295,7 +304,8 @@ BEGIN TRY
 			EXEC sp_generate_doc_no
 				@LEVEL_CODE, @DIVISION, @rn_DEPARTMENT_CODE, @SECTION_CODE, @rn_DOC_CODE,
 				@PROCESS_CODE, @COMPANY_CODE, @DOCUMENT_DATE, NULL,
-				@rn_NEW_CODE OUTPUT, @rn_MSG OUTPUT, @pSystemCode = @SYS_NUMBER;
+				@rn_NEW_CODE OUTPUT, @rn_MSG OUTPUT, @pSystemCode = @SYS_NUMBER, @pMgmtSystem = @SYS_CODE,
+				@pParentCode = @rev_PARENT;
 
 			IF @rn_MSG IS NOT NULL OR @rn_NEW_CODE IS NULL
 			BEGIN
@@ -325,6 +335,40 @@ BEGIN TRY
 		END
 	END
 
+	-- Parent document (P2, 2026-11-20): a revision keeps the parent of its document; a new document
+	-- takes one only where its level is numbered from a parent, and it has to be a Level 2-3
+	-- document of the same system with an approved / published revision, or a new one awaiting
+	-- approval (dbo.fn_Document_IsParentable).
+	IF @DOCUMENT_TYPE = '02'
+		SET @PARENT_DOCUMENT_CODE = @rev_PARENT;
+	ELSE IF ISNULL(@SYS_PATTERN, '') <> 'PARENT'
+		SET @PARENT_DOCUMENT_CODE = NULL;
+	ELSE IF NULLIF(@PARENT_DOCUMENT_CODE, '') IS NOT NULL
+	BEGIN
+		IF NOT EXISTS (
+			SELECT 1 FROM TB_R_DOCUMENT P
+			WHERE P.DOCUMENT_CODE = @PARENT_DOCUMENT_CODE AND ISNULL(P.DELETE_FLAG, 0) = 0
+			  AND ISNULL(P.MGMT_SYSTEM, 'QMS') = @SYS_CODE AND P.LEVEL_CODE IN (2, 3)
+			  AND dbo.fn_Document_IsParentable(P.DOCUMENT_CODE) = 1)
+		BEGIN
+			SET @RETURN_MSG = 'ERROR: The parent document ' + @PARENT_DOCUMENT_CODE + ' is not a current Level 2-3 document of ' + @SYS_CODE;
+			SET @RETURN_ID = 0;
+			EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @CREATED_BY
+			RETURN 0;
+		END
+	END
+	ELSE
+		SET @PARENT_DOCUMENT_CODE = NULL;
+
+	-- P3 (2026-11-20): a new document takes a category of its own system (a revision keeps its category)
+	IF @DOCUMENT_TYPE = '01' AND NOT EXISTS (SELECT 1 FROM TB_M_DOCUMENT WHERE DOCUMENT_ID = @DOCUMENT_ID AND MGMT_SYSTEM = @SYS_CODE)
+	BEGIN
+		SET @RETURN_MSG = 'ERROR: The Document Code (category) does not belong to ' + @SYS_CODE + '. Choose a category of this system.';
+		SET @RETURN_ID = 0;
+		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @CREATED_BY
+		RETURN 0;
+	END
+
 	IF @DOCUMENT_TYPE = '01' --IF NEW, GENERATE DOC NO
 	BEGIN
 			-- Updated By Arie (2023-08-24)
@@ -346,7 +390,9 @@ BEGIN TRY
 				@MANUAL_SEQ_NO,
 				@DOCUMENT_CODE OUTPUT,
 				@genDocNoMsg OUTPUT,
-				@pSystemCode = @SYS_NUMBER   -- Management System number code (2026-11-19)
+				@pSystemCode = @SYS_NUMBER,  -- Management System number code (2026-11-19)
+				@pMgmtSystem = @SYS_CODE,    -- its number pattern per level (P2, 2026-11-20)
+				@pParentCode = @PARENT_DOCUMENT_CODE
 
 			IF @genDocNoMsg IS NOT NULL
 			BEGIN
@@ -462,7 +508,8 @@ BEGIN TRY
 			 ,IMPACT_OTHER_FLAG
 			 ,DOCUMENT_CREATOR
 			 ,PREVIOUS_DOCUMENT_CODE
-			 ,MGMT_SYSTEM)
+			 ,MGMT_SYSTEM
+			 ,PARENT_DOCUMENT_CODE)
      VALUES
            (@DOCUMENT_CODE
            ,@DOCUMENT_TRANSACTION_NAME
@@ -497,7 +544,8 @@ BEGIN TRY
 			 ,@IMPACT_OTHER_FLAG
 			 ,@DOCUMENT_CREATOR
 			 ,IIF(@DOCUMENT_TYPE = '02', @OLD_DOCUMENT_CODE, NULL)
-			 ,@SYS_CODE)
+			 ,@SYS_CODE
+			 ,NULLIF(@PARENT_DOCUMENT_CODE, ''))
 
 	DECLARE @curr_DOCUMENT_TRANSACTION_ID int
 	SET @curr_DOCUMENT_TRANSACTION_ID = SCOPE_IDENTITY();

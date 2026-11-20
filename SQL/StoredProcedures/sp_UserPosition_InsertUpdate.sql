@@ -48,6 +48,14 @@ BEGIN TRY
 		RETURN 0;
 	END
 
+	-- an appointed role (Ketua P2K3 ...) is held through Master Data > Appointment (2026-11-20)
+	IF @scope = 'APPOINTMENT'
+	BEGIN
+		SET @RETURN_MSG = 'ERROR: ' + @positionName + ' is an appointed role - set its holder in Master Data > Appointment';
+		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
+		RETURN 0;
+	END
+
 	-- Keep only the fields the scope uses.
 	IF @scope = 'COMPANY'    SELECT @DIVISION = NULL, @DEPARTMENT_ID = NULL, @SECTION_ID = NULL;
 	IF @scope = 'DIVISION'   SELECT @DEPARTMENT_ID = NULL, @SECTION_ID = NULL;

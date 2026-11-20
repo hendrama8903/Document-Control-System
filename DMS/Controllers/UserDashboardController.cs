@@ -251,13 +251,16 @@ namespace DMS.Controllers
                     pageInt = 1;
                 }
 
-                IList<DocumentMaster> dataList = documentMasterRepo.Search(oDocumentMaster, db, pageInt, int.Parse(pageLimit))
-                    .GroupBy(x => x.DOCUMENT_CODE).Select(x => x.First()).ToList();
+                // one entry per category: a code may repeat across management systems (P3, 2026-11-20),
+                // so a non-QMS category shows its system (K3L · PRO)
+                IList<DocumentMaster> dataList = documentMasterRepo.Search(oDocumentMaster, db, pageInt, int.Parse(pageLimit));
+                var categorySystems = Services.MgmtSystemService.CategorySystems(db);
 
                 var list = new List<Select2>();
                 foreach (var data in dataList)
                 {
-                    list.Add(new Select2() { text = data.DOCUMENT_CODE, id = string.Concat(data.DOCUMENT_ID.ToString(), "|", data.LEVEL.ToString()) });
+                    string system = data.DOCUMENT_ID != null && categorySystems.TryGetValue(data.DOCUMENT_ID.Value, out var s) ? s : "QMS";
+                    list.Add(new Select2() { text = Services.MgmtSystemService.CategoryLabel(system, data.DOCUMENT_CODE), id = string.Concat(data.DOCUMENT_ID.ToString(), "|", data.LEVEL.ToString()) });
                 }
                 return Json(new { status = true, items = list });
             }

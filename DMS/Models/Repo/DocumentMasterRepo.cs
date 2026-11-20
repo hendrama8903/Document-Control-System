@@ -68,10 +68,11 @@ namespace DMS.Models.Repo
                 new SqlParameter ( "@DOCUMENT_NAME", CheckNullValue(data.DOCUMENT_NAME) ),
                 new SqlParameter ( "@LEVEL", CheckNullValue(data.LEVEL) ),
                 new SqlParameter ( "@PageNumber", CheckNullValue(PageNumber) ),
-                new SqlParameter ( "@PageSize", CheckNullValue(PageSize) )
+                new SqlParameter ( "@PageSize", CheckNullValue(PageSize) ),
+                new SqlParameter ( "@MGMT_SYSTEM", CheckNullValue(data.MGMT_SYSTEM) )
             };
 
-            string query = "EXEC [dbo].[sp_DocumentMaster_Search] @DOCUMENT_CODE, @DOCUMENT_NAME, @LEVEL, @PageNumber, @PageSize";
+            string query = "EXEC [dbo].[sp_DocumentMaster_Search] @DOCUMENT_CODE, @DOCUMENT_NAME, @LEVEL, @PageNumber, @PageSize, @MGMT_SYSTEM = @MGMT_SYSTEM";
             IList<DocumentMaster> Result = db.DocumentMaster.FromSqlRaw<DocumentMaster>(query, param.ToArray()).ToList();
 
             return Result;
@@ -104,10 +105,11 @@ namespace DMS.Models.Repo
                 new SqlParameter ( "@FILE_PATH", CheckNullValue(data.FILE_PATH) ),
                 new SqlParameter ( "@REVIEW_CYCLE_MONTHS", CheckNullValue(data.REVIEW_CYCLE_MONTHS) ),
                 new SqlParameter ( "@LOGIN_USER", loginUser ),
-                returnMsg
+                returnMsg,
+                new SqlParameter ( "@MGMT_SYSTEM", CheckNullValue(data.MGMT_SYSTEM) )
             };
 
-            string query = "EXEC @RETURN_VAL = [dbo].[sp_DocumentMaster_Insert] @DOCUMENT_CODE, @DOCUMENT_NAME, @LEVEL, @FILE_PATH, @REVIEW_CYCLE_MONTHS, @LOGIN_USER, @RETURN_MSG OUTPUT";
+            string query = "EXEC @RETURN_VAL = [dbo].[sp_DocumentMaster_Insert] @DOCUMENT_CODE, @DOCUMENT_NAME, @LEVEL, @FILE_PATH, @REVIEW_CYCLE_MONTHS, @LOGIN_USER, @RETURN_MSG OUTPUT, @MGMT_SYSTEM = @MGMT_SYSTEM";
             int affectedRow = db.Database.ExecuteSqlRaw(query, param.ToArray());
 
             DBResult result = new DBResult(Convert.ToBoolean(returnVal.Value), returnMsg.Value.ToString());

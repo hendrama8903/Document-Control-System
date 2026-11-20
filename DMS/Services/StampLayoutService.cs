@@ -486,11 +486,14 @@ namespace DMS.Services
             using var connection = new SqlConnection(db.Database.GetConnectionString());
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = @"SELECT d.DOCUMENT_ID, d.DOCUMENT_CODE, d.DOCUMENT_NAME, ISNULL(d.DELETE_FLAG, 0) AS DELETE_FLAG,
+            // a code may repeat across management systems (P3, 2026-11-20): a non-QMS one shows its system (K3L · PRO)
+            command.CommandText = @"SELECT d.DOCUMENT_ID,
+                    CASE WHEN d.MGMT_SYSTEM = 'QMS' THEN d.DOCUMENT_CODE ELSE d.MGMT_SYSTEM + N' · ' + d.DOCUMENT_CODE END AS DOCUMENT_CODE,
+                    d.DOCUMENT_NAME, ISNULL(d.DELETE_FLAG, 0) AS DELETE_FLAG,
                     CASE WHEN EXISTS (SELECT 1 FROM dbo.TB_M_STAMP_LAYOUT s WHERE s.DOCUMENT_ID = d.DOCUMENT_ID) THEN 1 ELSE 0 END AS HAS_CUSTOM
                 FROM dbo.TB_M_DOCUMENT d
                 WHERE ISNULL(d.DELETE_FLAG, 0) <> 2
-                ORDER BY d.DOCUMENT_CODE, d.DOCUMENT_NAME";
+                ORDER BY CASE WHEN d.MGMT_SYSTEM = 'QMS' THEN 0 ELSE 1 END, d.MGMT_SYSTEM, d.DOCUMENT_CODE, d.DOCUMENT_NAME";
             using var r = command.ExecuteReader();
             while (r.Read())
             {

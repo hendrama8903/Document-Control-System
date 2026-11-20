@@ -21,3 +21,71 @@
 .ms-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .ms-state.on { background: #ECFDF3; color: #027A48; }
 .ms-state.off { background: #F2F4F7; color: #667085; }
+
+/* Number pattern per level (P2, 2026-11-20) */
+.ms-patterns { display: flex; flex-direction: column; gap: 6px; }
+.ms-pattern-row { display: grid; grid-template-columns: 58px minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; }
+.ms-pattern-level { font-size: 12px; font-weight: 600; color: #475467; }
+.ms-pattern-row .form-control { height: 32px; padding: 4px 8px; font-size: 13px; }
+.ms-pattern-example { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-levels { display: flex; flex-direction: column; gap: 2px; }
+.ms-levels .ms-num { font-size: 11.5px; }
+.ms-levels b { display: inline-block; width: 18px; color: #98A2B3; font-weight: 600; font-size: 11px; }
+@media (max-width: 560px) {
+    .ms-pattern-row { grid-template-columns: 58px minmax(0, 1fr); }
+    .ms-pattern-example { grid-column: 2; }
+}
+
+/* People pickers - Creators / Document Control (2026-11-20). Select2 4.0.5 markup. */
+.ms-people-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ms-count { font-size: 11.5px; font-weight: 600; color: #175CD3; background: #EFF8FF; border-radius: 999px; padding: 1px 9px; }
+.ms-count.is-empty { color: #667085; background: #F2F4F7; }
+#modalMsForm .select2-container--default .select2-selection--multiple {
+    min-height: 42px; padding: 4px 6px; border: 1px solid #D0D5DD; border-radius: 10px; background: #fff;
+    transition: border-color .15s, box-shadow .15s; cursor: text;
+}
+#modalMsForm .select2-container--default.select2-container--focus .select2-selection--multiple,
+#modalMsForm .select2-container--default.select2-container--open .select2-selection--multiple {
+    border-color: #84ADFF; box-shadow: 0 0 0 3px rgba(36, 80, 216, .12);
+}
+#modalMsForm .select2-container--default .select2-selection--multiple .select2-selection__rendered {
+    display: flex; flex-wrap: wrap; gap: 5px; padding: 0; margin: 0;
+}
+#modalMsForm .select2-container--default .select2-selection--multiple .select2-selection__choice {
+    display: inline-flex; align-items: center; gap: 2px; margin: 0; padding: 2px 4px 2px 3px;
+    background: #EFF8FF; border: 1px solid #B2DDFF; border-radius: 999px; color: #175CD3; font-size: 12.5px; line-height: 20px;
+}
+/* the remove "x" after the name, round, red on hover */
+#modalMsForm .select2-container--default .select2-selection--multiple .select2-selection__choice__remove {
+    order: 2; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin: 0 0 0 2px;
+    border-radius: 50%; color: #53B1FD; font-size: 15px; font-weight: 400; line-height: 1;
+}
+#modalMsForm .select2-container--default .select2-selection--multiple .select2-selection__choice__remove:hover { background: #FEE4E2; color: #D92D20; }
+#modalMsForm .select2-container--default .select2-selection--multiple .select2-search--inline { flex: 1 1 140px; }
+#modalMsForm .select2-container--default .select2-selection--multiple .select2-search__field {
+    margin: 0; padding: 0 4px; height: 26px; min-width: 140px; width: 100% !important; font-size: 13px;
+}
+#modalMsForm .select2-container--default .select2-selection--multiple .select2-selection__placeholder { color: #98A2B3; }
+.ms-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; }
+.ms-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ms-avatar {
+    flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%;
+    background: #D1E0FF; color: #2450D8; font-size: 11px; font-weight: 700; letter-spacing: .02em;
+}
+.ms-avatar.sm { width: 20px; height: 20px; font-size: 9.5px; background: #2E90FA; color: #fff; }
+/* the list */
+.ms-opt { display: flex; align-items: center; gap: 10px; }
+.ms-opt-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.ms-opt-name { font-size: 13px; font-weight: 600; color: #101828; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-opt-user { font-size: 11.5px; color: #667085; }
+#modalMsForm .select2-results__option { padding: 6px 10px; }
+#modalMsForm .select2-results__option[aria-selected=true] { background: #F5F8FF; }
+#modalMsForm .select2-results__option[aria-selected=true] .ms-opt-name::after { content: "\f00c"; font-family: FontAwesome; margin-left: 8px; color: #2450D8; font-size: 11px; }
+#modalMsForm .select2-results__option--highlighted[aria-selected] { background: #2450D8; }
+#modalMsForm .select2-results__option--highlighted .ms-opt-name,
+#modalMsForm .select2-results__option--highlighted .ms-opt-user,
+#modalMsForm .select2-results__option--highlighted .ms-opt-name::after { color: #fff; }
+#modalMsForm .select2-results__option--highlighted .ms-avatar { background: rgba(255, 255, 255, .22); color: #fff; }
+#modalMsForm .select2-dropdown { border-color: #D0D5DD; border-radius: 10px; overflow: hidden; box-shadow: 0 8px 24px rgba(16, 24, 40, .12); }
+/* the pattern select reads whole: a little more room than the example */
+.ms-pattern-row { grid-template-columns: 58px minmax(0, 1.15fr) minmax(0, 1fr); }

@@ -13,6 +13,25 @@ AS
 BEGIN TRY
 	SET NOCOUNT ON;
 
+	-- Either-of-two step (Management System P4, 2026-11-20): the alternate may act instead; the two
+	-- swap first, so the step carries who actually approved (signature, print, history).
+	UPDATE [dbo].[TB_R_APPROVAL_D]
+		SET [ALT_APPROVER] = [APPROVER], [APPROVER] = @APPROVER
+	WHERE [APPROVAL_ID] = @APPROVAL_ID
+		AND [WORKFLOW_SEQ] = @WORKFLOW_SEQ
+		AND [ALT_APPROVER] = @APPROVER
+		AND [STATUS] = '0';
+
+	-- only the approver (or alternate) of this pending step may act on it (2026-11-20): before, a
+	-- call from anyone else changed no step but still moved the approval on
+	IF NOT EXISTS (SELECT 1 FROM [dbo].[TB_R_APPROVAL_D]
+	               WHERE [APPROVAL_ID] = @APPROVAL_ID AND [WORKFLOW_SEQ] = @WORKFLOW_SEQ
+	                 AND [APPROVER] = @APPROVER AND [STATUS] = '0')
+	BEGIN
+		SET @RETURN_MSG = 'ERROR: This approval step is not waiting for ' + ISNULL(@APPROVER, '(empty)') + ' - it may already be done.';
+		RETURN 0;
+	END
+
 	UPDATE [dbo].[TB_R_APPROVAL_D]
 		SET [STATUS] = 1,
 				[REMARK] = @REMARK,

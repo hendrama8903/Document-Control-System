@@ -58,7 +58,13 @@ BEGIN TRY
 
 	IF @WORKFLOW_DOC_ID IS NULL
 	BEGIN
-		SET @RETURN_MSG = 'ERROR: Workflow for Document level ' + CAST(@DOCUMENT_LEVEL AS VARCHAR) + ' and creator level ' + @POSITION_NAME + ' not found.'
+		-- a K3L / ENV category has no level default to fall back on (Management System P3, 2026-11-20)
+		DECLARE @CAT_SYSTEM VARCHAR(10), @CAT_CODE VARCHAR(10);
+		SELECT @CAT_SYSTEM = MGMT_SYSTEM, @CAT_CODE = DOCUMENT_CODE FROM dbo.TB_M_DOCUMENT WHERE DOCUMENT_ID = @DOCUMENT_ID;
+		IF ISNULL(@CAT_SYSTEM, 'QMS') <> 'QMS'
+			SET @RETURN_MSG = 'ERROR: No approval workflow is set for ' + @CAT_SYSTEM + ' ' + ISNULL(@CAT_CODE, '') + ' (creator level ' + @POSITION_NAME + '). Set it in Approval Workflow Setup; ' + @CAT_SYSTEM + ' documents do not use the QMS default workflow.'
+		ELSE
+			SET @RETURN_MSG = 'ERROR: Workflow for Document level ' + CAST(@DOCUMENT_LEVEL AS VARCHAR) + ' and creator level ' + @POSITION_NAME + ' not found.'
 		RETURN 0;
 	END
 
@@ -74,11 +80,12 @@ BEGIN TRY
 		LABEL VARCHAR(255),
 		IS_MANDATORY BIT,
 		APPROVER VARCHAR(50),
+		ALT_APPROVER VARCHAR(50),   -- either-of-two step (P4, 2026-11-20)
 		ACTUAL_SEQ INT NULL
 	);
 
-	INSERT INTO @STEPS (WORKFLOW_SEQ, POSITION_ID, POSITION_NAME, LABEL, IS_MANDATORY, APPROVER)
-	SELECT WORKFLOW_SEQ, POSITION_ID, POSITION_NAME, LABEL, IS_MANDATORY, APPROVER
+	INSERT INTO @STEPS (WORKFLOW_SEQ, POSITION_ID, POSITION_NAME, LABEL, IS_MANDATORY, APPROVER, ALT_APPROVER)
+	SELECT WORKFLOW_SEQ, POSITION_ID, POSITION_NAME, LABEL, IS_MANDATORY, APPROVER, ALT_APPROVER
 	FROM dbo.fn_WorkflowDoc_Steps(@WORKFLOW_DOC_ID, @DOCUMENT_CREATOR, @DIVISION, @DEPARTMENT_ID, @SECTION_ID);
 
 	-- Langkah wajib tanpa approver: batalkan SEBELUM apa pun ditulis
@@ -94,7 +101,7 @@ BEGIN TRY
 	BEGIN
 		SET @RETURN_MSG = 'ERROR: Mandatory approver not found: ' + @MISSING
 			+ '. No user holds this position for creator ' + @DOCUMENT_CREATOR
-			+ ' - complete the User Position data first.';
+			+ ' - complete the User Position data (or, for an appointed position such as Ketua P2K3, Appointment) first.';
 		RETURN 0;
 	END
 
@@ -149,6 +156,7 @@ BEGIN TRY
 		[APPROVAL_ID],
 		[WORKFLOW_SEQ],
 		[APPROVER],
+		[ALT_APPROVER],
 		[STATUS],
 		[REMARK],
 		[LABEL],
@@ -161,6 +169,7 @@ BEGIN TRY
 		@APPROVAL_ID,
 		S.ACTUAL_SEQ,
 		S.APPROVER,
+		S.ALT_APPROVER,
 		CASE WHEN S.ACTUAL_SEQ = 1 AND S.APPROVER = @DOCUMENT_CREATOR THEN 1 ELSE 0 END,
 		CASE WHEN S.ACTUAL_SEQ = 1 AND S.APPROVER = @DOCUMENT_CREATOR THEN @REMARK ELSE NULL END,
 		S.LABEL,

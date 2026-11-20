@@ -13,12 +13,26 @@
             </div>
 
             <div class="dmf-body">
+                @* Management System P3 (2026-11-20): a category belongs to one system; set once, at creation *@
+                <div class="dmf-row">
+                    <div class="dmf-row-left">
+                        <div class="dmf-icon"><i class="fa fa-cubes"></i></div>
+                        <div>
+                            <div class="dmf-label">Management System <span class="text-red">*</span></div>
+                            <div class="dmf-sub">Fixed once the category is saved</div>
+                        </div>
+                    </div>
+                    <div class="dmf-row-right">
+                        <select class="form-control" id="addEditMgmtSystem"></select>
+                    </div>
+                </div>
+
                 <div class="dmf-row">
                     <div class="dmf-row-left">
                         <div class="dmf-icon"><i class="fa fa-tag"></i></div>
                         <div>
                             <div class="dmf-label">Document Code <span class="text-red">*</span></div>
-                            <div class="dmf-sub">Unique document code</div>
+                            <div class="dmf-sub">Unique within its system</div>
                         </div>
                     </div>
                     <div class="dmf-row-right">

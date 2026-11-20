@@ -706,7 +706,10 @@ namespace DMS.Controllers
                 IList<PositionMaster> dataList = positionRepo.Search(oPositionMaster, db, pageInt, int.Parse(pageLimit));
 
                 // scope = APPROVER_SCOPE: tells the form which organisation fields the position needs.
-                var list = dataList.Select(data => new
+                // An appointed role (Ketua P2K3 ...) is not held through User Position but through
+                // Master Data > Appointment (Management System P4, 2026-11-20), so it is not offered here.
+                var list = dataList.Where(data => !string.Equals((data.APPROVER_SCOPE ?? "").Trim(), "APPOINTMENT", StringComparison.OrdinalIgnoreCase))
+                    .Select(data => new
                 {
                     text = data.POSITION_NAME,
                     id = data.POSITION_ID.ToString(),

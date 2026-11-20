@@ -1,0 +1,194 @@
+-- =====================================================================
+-- Management System P4 (2026-11-20): appointed approvers and either-of-two approval steps.
+--
+-- K3L approval (SHE/ACU-SFH-01/005) names committee roles - Ketua P2K3, Sekretaris P2K3 - that are
+-- not structural positions: their holders are appointed (by decree), and change when a new decree
+-- is issued. And a step "Dept Head / Sekretaris P2K3" is done by either of the two.
+--
+--   * TB_M_POSITION.APPROVER_SCOPE 'APPOINTMENT': a position whose holder comes from
+--     TB_M_APPOINTMENT (the holder valid today), not from TB_M_USER_POS. Seeded: Ketua P2K3,
+--     Sekretaris P2K3 (no level: they never count as a creator's position).
+--   * TB_M_APPOINTMENT: who holds an appointed position, with the decree number and its period.
+--     One holder per position at a time (no overlapping periods - checked by the page).
+--   * TB_M_WORKFLOW_DOC_D.ALT_POSITION_ID: a second position for the step; its holder may approve
+--     instead (either one). TB_R_APPROVAL_D.ALT_APPROVER keeps that person on the approval; when
+--     the alternate approves or rejects, the two swap (sp_Approval_Approve / _Reject), so the
+--     step carries who actually signed.
+--   * fn_WorkflowDoc_PositionHolder: the holder of one position for a document (structural scope or
+--     appointment); fn_WorkflowDoc_Steps uses it for the position and the alternate.
+-- Idempotent - safe to run again. Run on DMS_NEW after the P3 migration, then deploy the procedures
+-- named in the commit.
+-- =====================================================================
+SET ANSI_NULLS ON
+GO
+SET QUOTED_IDENTIFIER ON
+GO
+
+-- 1. Appointments
+IF OBJECT_ID('dbo.TB_M_APPOINTMENT', 'U') IS NULL
+	CREATE TABLE dbo.TB_M_APPOINTMENT (
+		APPOINTMENT_ID  INT IDENTITY(1, 1) NOT NULL CONSTRAINT PK_TB_M_APPOINTMENT PRIMARY KEY,
+		POSITION_ID     INT           NOT NULL,
+		USERNAME        VARCHAR(50)   NOT NULL,
+		DECREE_NO       VARCHAR(100)  NULL,      -- No. SK penunjukan
+		VALID_FROM      DATE          NOT NULL,
+		VALID_TO        DATE          NULL,      -- NULL = until a new appointment
+		REMARK          VARCHAR(500)  NULL,
+		DELETE_FLAG     INT           NOT NULL CONSTRAINT DF_TB_M_APPOINTMENT_DELETE DEFAULT (0),
+		CREATED_BY      VARCHAR(50)   NULL,
+		CREATED_DT      DATETIME      NULL,
+		CHANGED_BY      VARCHAR(50)   NULL,
+		CHANGED_DT      DATETIME      NULL
+	);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_TB_M_APPOINTMENT_POSITION' AND object_id = OBJECT_ID('dbo.TB_M_APPOINTMENT'))
+	CREATE INDEX IX_TB_M_APPOINTMENT_POSITION ON dbo.TB_M_APPOINTMENT (POSITION_ID, VALID_FROM) WHERE DELETE_FLAG = 0;
+GO
+
+-- 2. Appointed positions of the K3L guideline (the scope check takes APPOINTMENT too)
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_TB_M_POSITION_APPROVER_SCOPE'
+           AND definition NOT LIKE '%APPOINTMENT%')
+	ALTER TABLE dbo.TB_M_POSITION DROP CONSTRAINT CK_TB_M_POSITION_APPROVER_SCOPE;
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_TB_M_POSITION_APPROVER_SCOPE')
+	ALTER TABLE dbo.TB_M_POSITION ADD CONSTRAINT CK_TB_M_POSITION_APPROVER_SCOPE
+		CHECK (APPROVER_SCOPE IN ('SECTION', 'DEPARTMENT', 'DIVISION', 'COMPANY', 'APPOINTMENT'));
+GO
+INSERT INTO dbo.TB_M_POSITION (POSITION_NAME, POSITION_LEVEL, DELETE_FLAG, APPROVER_SCOPE, CREATED_BY, CREATED_DT)
+SELECT V.NAME, NULL, 0, 'APPOINTMENT', 'dms.admin', GETDATE()
+FROM (VALUES ('Ketua P2K3'), ('Sekretaris P2K3')) V (NAME)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.TB_M_POSITION P WHERE P.POSITION_NAME = V.NAME AND ISNULL(P.DELETE_FLAG, 0) = 0);
+GO
+
+-- 3. Either-of-two steps
+IF COL_LENGTH('dbo.TB_M_WORKFLOW_DOC_D', 'ALT_POSITION_ID') IS NULL
+	ALTER TABLE dbo.TB_M_WORKFLOW_DOC_D ADD ALT_POSITION_ID INT NULL;
+IF COL_LENGTH('dbo.TB_R_APPROVAL_D', 'ALT_APPROVER') IS NULL
+	ALTER TABLE dbo.TB_R_APPROVAL_D ADD ALT_APPROVER VARCHAR(50) NULL;
+GO
+
+-- 4. The holder of a position for a document: the creator where the step is theirs, else whoever
+--    holds the position within its scope; an appointed position takes its holder valid today.
+CREATE OR ALTER FUNCTION dbo.fn_WorkflowDoc_PositionHolder (
+	@POSITION_ID INT, @FIRST_STEP BIT, @SAME_DEPT BIT,
+	@C_USERNAME VARCHAR(50), @C_POSITION_ID INT, @C_POSITION_LEVEL INT, @C_DIVISION VARCHAR(50),
+	@DIVISION VARCHAR(50), @DEPARTMENT_ID INT, @SECTION_ID INT)
+RETURNS TABLE
+AS
+RETURN
+	SELECT TOP 1 X.USERNAME
+	FROM dbo.TB_M_POSITION P
+	CROSS APPLY (
+		-- The creator: the first step ("Dibuat", PIC) when the position has the creator's level;
+		-- any step of their own position inside their own department (or company / own division scope).
+		SELECT @C_USERNAME AS USERNAME, 0 AS ORD
+		WHERE @C_USERNAME IS NOT NULL AND P.APPROVER_SCOPE <> 'APPOINTMENT'
+		  AND ((@FIRST_STEP = 1 AND P.POSITION_LEVEL = @C_POSITION_LEVEL)
+		       OR (@POSITION_ID = @C_POSITION_ID
+		           AND (@SAME_DEPT = 1 OR @FIRST_STEP = 1 OR P.APPROVER_SCOPE = 'COMPANY'
+		                OR (P.APPROVER_SCOPE = 'DIVISION' AND @C_DIVISION = @DIVISION))))
+		UNION ALL
+		SELECT UP.USERNAME, 1 AS ORD
+		FROM dbo.TB_M_USER_POS UP
+		WHERE UP.POSITION_ID = @POSITION_ID
+		AND (
+			P.APPROVER_SCOPE = 'COMPANY'
+			OR (P.APPROVER_SCOPE = 'DIVISION'   AND UP.DIVISION = @DIVISION)
+			OR (P.APPROVER_SCOPE = 'DEPARTMENT' AND UP.DIVISION = @DIVISION AND UP.DEPARTMENT_ID = @DEPARTMENT_ID)
+			OR (P.APPROVER_SCOPE = 'SECTION'    AND UP.DIVISION = @DIVISION AND UP.DEPARTMENT_ID = @DEPARTMENT_ID
+			    AND (UP.SECTION_ID = @SECTION_ID OR (@SECTION_ID IS NULL AND @SAME_DEPT = 0)))
+		)
+		UNION ALL
+		-- appointed (P4): the holder whose appointment covers today
+		SELECT AP.USERNAME, 1 AS ORD
+		FROM dbo.TB_M_APPOINTMENT AP
+		JOIN dbo.TB_M_USER U ON U.USERNAME = AP.USERNAME AND ISNULL(U.DELETE_FLAG, 0) = 0
+		WHERE P.APPROVER_SCOPE = 'APPOINTMENT' AND AP.POSITION_ID = @POSITION_ID AND AP.DELETE_FLAG = 0
+		  AND AP.VALID_FROM <= CAST(GETDATE() AS DATE) AND (AP.VALID_TO IS NULL OR AP.VALID_TO >= CAST(GETDATE() AS DATE))
+	) X
+	WHERE P.POSITION_ID = @POSITION_ID
+	ORDER BY X.ORD, X.USERNAME;
+GO
+
+-- 5. The steps of a workflow with their approvers. Same result as before for a step without an
+--    alternate; with one, ALT_APPROVER is the alternate's holder, and when the position itself has
+--    no holder the alternate becomes the approver. Replaces DocumentDepartmentScope_Migration.sql.
+CREATE OR ALTER FUNCTION dbo.fn_WorkflowDoc_Steps (
+    @WORKFLOW_DOC_ID INT, @DOCUMENT_CREATOR VARCHAR(50),
+    @DIVISION VARCHAR(50), @DEPARTMENT_ID INT, @SECTION_ID INT)
+RETURNS TABLE
+AS
+RETURN
+	WITH B AS (
+		SELECT
+			D.WORKFLOW_SEQ,
+			D.POSITION_ID,
+			P.POSITION_NAME,
+			P.APPROVER_SCOPE,
+			D.LABEL,
+			D.IS_MANDATORY,
+			D.ALT_POSITION_ID,
+			AP.POSITION_NAME AS ALT_POSITION_NAME,
+			COALESCE(A.USERNAME, ALT.USERNAME) AS APPROVER,
+			CASE WHEN A.USERNAME IS NOT NULL AND ALT.USERNAME <> A.USERNAME THEN ALT.USERNAME END AS ALT_APPROVER
+		FROM dbo.TB_M_WORKFLOW_DOC_D D
+		LEFT JOIN dbo.TB_M_POSITION P ON P.POSITION_ID = D.POSITION_ID
+		LEFT JOIN dbo.TB_M_POSITION AP ON AP.POSITION_ID = D.ALT_POSITION_ID
+		OUTER APPLY dbo.fn_WorkflowDoc_Creator(@DOCUMENT_CREATOR) C
+		OUTER APPLY (
+			SELECT
+				COALESCE(@DIVISION, C.DIVISION) AS DIVISION,
+				COALESCE(@DEPARTMENT_ID, C.DEPARTMENT_ID) AS DEPARTMENT_ID,
+				CASE WHEN @SECTION_ID IS NOT NULL THEN @SECTION_ID
+				     WHEN @DEPARTMENT_ID IS NULL OR @DEPARTMENT_ID = C.DEPARTMENT_ID THEN C.SECTION_ID END AS SECTION_ID,
+				CAST(CASE WHEN @DEPARTMENT_ID IS NULL OR @DEPARTMENT_ID = C.DEPARTMENT_ID THEN 1 ELSE 0 END AS BIT) AS SAME_DEPT,
+				CAST(CASE WHEN D.WORKFLOW_SEQ = (SELECT MIN(F.WORKFLOW_SEQ) FROM dbo.TB_M_WORKFLOW_DOC_D F WHERE F.WORKFLOW_DOC_ID = @WORKFLOW_DOC_ID)
+				     THEN 1 ELSE 0 END AS BIT) AS FIRST_STEP
+		) O
+		OUTER APPLY dbo.fn_WorkflowDoc_PositionHolder(D.POSITION_ID, O.FIRST_STEP, O.SAME_DEPT,
+			C.USERNAME, C.POSITION_ID, C.POSITION_LEVEL, C.DIVISION, O.DIVISION, O.DEPARTMENT_ID, O.SECTION_ID) A
+		OUTER APPLY dbo.fn_WorkflowDoc_PositionHolder(D.ALT_POSITION_ID, O.FIRST_STEP, O.SAME_DEPT,
+			C.USERNAME, C.POSITION_ID, C.POSITION_LEVEL, C.DIVISION, O.DIVISION, O.DEPARTMENT_ID, O.SECTION_ID) ALT
+		WHERE D.WORKFLOW_DOC_ID = @WORKFLOW_DOC_ID
+	)
+	SELECT
+		B.WORKFLOW_SEQ,
+		B.POSITION_ID,
+		B.POSITION_NAME,
+		B.APPROVER_SCOPE,
+		B.LABEL,
+		CAST(CASE WHEN DUP.X = 1 THEN 0 ELSE B.IS_MANDATORY END AS BIT) AS IS_MANDATORY,
+		CASE WHEN DUP.X = 1 THEN NULL ELSE B.APPROVER END AS APPROVER,
+		CAST(ISNULL(DUP.X, 0) AS BIT) AS IS_DUPLICATE,
+		CASE WHEN DUP.X = 1 THEN NULL ELSE B.ALT_APPROVER END AS ALT_APPROVER,
+		B.ALT_POSITION_ID,
+		B.ALT_POSITION_NAME
+	FROM B
+	OUTER APPLY (
+		SELECT TOP 1 1 AS X FROM B E
+		WHERE E.WORKFLOW_SEQ < B.WORKFLOW_SEQ AND E.APPROVER = B.APPROVER
+	) DUP;
+GO
+
+-- 6. Menu: Master Data > Appointment
+IF NOT EXISTS (SELECT 1 FROM dbo.TB_M_MENU WHERE MENU_ID = 'M00002-14')
+	INSERT INTO dbo.TB_M_MENU (MENU_ID, PARENT_ID, MENU_NAME, MENU_ICON, MENU_URL, MENU_SEQ, CREATED_BY, CREATED_DT, DELETE_FLAG)
+	VALUES ('M00002-14', 'M00002', 'Appointment', 'fa-id-badge', '/Appointment/Index', 12, 'dms.admin', GETDATE(), 0);
+
+INSERT INTO dbo.TB_M_AUTH_MENU (ROLE_ID, MENU_ID, CREATED_BY, CREATED_DT)
+SELECT R.ROLE_ID, 'M00002-14', 'dms.admin', GETDATE()
+FROM (VALUES ('DMS-ADMIN'), ('SYS-ADMIN')) R(ROLE_ID)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.TB_M_AUTH_MENU A WHERE A.ROLE_ID = R.ROLE_ID AND A.MENU_ID = 'M00002-14');
+
+INSERT INTO dbo.TB_M_FUNCTION (FUNCTION_ID, MENU_ID, FUNCTION_NAME, FUNCTION_DESC, CREATED_BY, CREATED_DT, DELETE_FLAG)
+SELECT F.ID, 'M00002-14', F.NAME, F.DESCR, 'dms.admin', GETDATE(), 0
+FROM (VALUES ('APPOINTMENT-ADD', 'Add', 'Appointment Add Function'),
+             ('APPOINTMENT-EDIT', 'Edit', 'Appointment Edit Function'),
+             ('APPOINTMENT-DELETE', 'Delete', 'Appointment Delete Function')) F(ID, NAME, DESCR)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.TB_M_FUNCTION X WHERE X.FUNCTION_ID = F.ID);
+
+INSERT INTO dbo.TB_M_AUTH_FUNCTION (ROLE_ID, FUNCTION_ID, CREATED_BY, CREATED_DT)
+SELECT R.ROLE_ID, F.ID, 'dms.admin', GETDATE()
+FROM (VALUES ('DMS-ADMIN'), ('SYS-ADMIN')) R(ROLE_ID)
+CROSS JOIN (VALUES ('APPOINTMENT-ADD'), ('APPOINTMENT-EDIT'), ('APPOINTMENT-DELETE')) F(ID)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.TB_M_AUTH_FUNCTION A WHERE A.ROLE_ID = R.ROLE_ID AND A.FUNCTION_ID = F.ID);
+GO

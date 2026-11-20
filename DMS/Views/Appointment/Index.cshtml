@@ -1,0 +1,89 @@
+@* Master Data > Appointment (Management System P4, 2026-11-20): Ketua P2K3, Sekretaris P2K3 ...
+   Logic: Controllers/AppointmentController, Services/AppointmentService. *@
+<link rel="stylesheet" href="~/css/devextreme/dx.light.css" asp-append-version="true" />
+<script src="~/js/devextreme/dx.custom.js" asp-append-version="true"></script>
+<link rel="stylesheet" href="~/css/views/DivisionMaster/_PopupForm.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/css/views/ManagementSystem/Index.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/css/views/Appointment/Index.css" asp-append-version="true" />
+
+<section class="content">
+    <div class="row">
+        <div class="col-xs-12">
+            <div class="dp-card">
+                <div class="ms-intro">
+                    <i class="fa fa-info-circle"></i>
+                    <span>Approver roles held by <b>appointment</b> rather than by job position, e.g. <b>Ketua P2K3</b> and <b>Sekretaris P2K3</b> for K3L. A workflow step with such a role goes to the holder valid on the day the document is submitted. One holder per role at a time. New roles: Position Master, scope <i>Appointment</i>.</span>
+                </div>
+                <div class="box-header dp-toolbar">
+                    <div class="dp-toolbar-left">
+                        @if ((bool)ViewData["Add"])
+                        {
+                            <button type="button" class="dp-btn dp-btn-primary" id="btn_add"><i class="fa fa-plus"></i> New</button>
+                        }
+                    </div>
+                    <div class="dp-toolbar-right">
+                        <button type="button" class="dp-btn dp-btn-outline" id="btn_refresh"><i class="fa fa-refresh"></i> Refresh</button>
+                    </div>
+                </div>
+                <div class="box-body dms-grid">
+                    <div id="datagrid"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="modal fade" id="modalApForm" role="dialog" aria-hidden="true" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="dvf-header">
+                <div class="dvf-header-icon"><i class="fa fa-id-badge"></i></div>
+                <div>
+                    <div class="dvf-header-title" id="apFormTitle">New Appointment</div>
+                    <div class="dvf-header-sub">Who holds an appointed approver role, and from when</div>
+                </div>
+                <button type="button" class="dvf-close" data-dismiss="modal"><i class="fa fa-times"></i></button>
+            </div>
+            <div class="dvf-body">
+                <label class="dvf-label" for="apPosition">Role <span class="text-red">*</span></label>
+                <select id="apPosition" class="form-control" style="width:100%"></select>
+                <label class="dvf-label" for="apUser">Appointed Person <span class="text-red">*</span></label>
+                <select id="apUser" class="form-control" style="width:100%"></select>
+                <label class="dvf-label" for="apDecree">Decree No. (SK)</label>
+                <input id="apDecree" class="form-control" maxlength="100" placeholder="e.g. SK/HMMI/P2K3/2026/001" />
+                <div class="ms-grid2">
+                    <div>
+                        <label class="dvf-label" for="apFrom">Valid From <span class="text-red">*</span></label>
+                        <input id="apFrom" class="form-control" type="date" />
+                    </div>
+                    <div>
+                        <label class="dvf-label" for="apTo">Valid To</label>
+                        <input id="apTo" class="form-control" type="date" />
+                    </div>
+                </div>
+                <div class="ms-hint">Empty Valid To = until a new appointment. To hand over, end this one the day before the next starts.</div>
+                <label class="dvf-label" for="apRemark">Remark</label>
+                <input id="apRemark" class="form-control" maxlength="500" />
+            </div>
+            <div class="dvf-footer">
+                <button type="button" class="dvf-btn dvf-btn-cancel" data-dismiss="modal"><i class="fa fa-times"></i> Cancel</button>
+                <button type="button" class="dvf-btn dvf-btn-primary" id="btn_save"><i class="fa fa-save"></i> Save</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="text/javascript">
+    var appointmentConfig = {
+        canAdd: @(((bool)ViewData["Add"]) ? "true" : "false"),
+        canEdit: @(((bool)ViewData["Edit"]) ? "true" : "false"),
+        canDelete: @(((bool)ViewData["Delete"]) ? "true" : "false"),
+        urls: {
+            search: "@Url.Action("Search", "Appointment")",
+            options: "@Url.Action("Options", "Appointment")",
+            save: "@Url.Action("Save", "Appointment")",
+            remove: "@Url.Action("Delete", "Appointment")"
+        }
+    };
+</script>
+<script src="~/js/views/appointment.js" asp-append-version="true"></script>

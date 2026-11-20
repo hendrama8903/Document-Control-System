@@ -9,7 +9,9 @@ CREATE OR ALTER PROCEDURE [dbo].[sp_DocumentMaster_Insert]
 	@FILE_PATH					VARCHAR(255),
 	@REVIEW_CYCLE_MONTHS			INT = NULL,
 	@LOGIN_USER 				VARCHAR(255),
-	@RETURN_MSG 				VARCHAR(MAX) OUTPUT
+	@RETURN_MSG 				VARCHAR(MAX) OUTPUT,
+	-- Management System P3 (2026-11-20): the system the category belongs to. Last, by name.
+	@MGMT_SYSTEM				VARCHAR(10) = 'QMS'
 AS
 BEGIN TRY
 	DECLARE @PROCESS_ID BIGINT,
@@ -43,11 +45,20 @@ BEGIN TRY
 	-- wwwroot/document/Template/{CODE}.xls(x) oleh DocumentMasterController,
 	-- terpisah dari kolom ini (request Hendra 2026-08-19).
 
+	SET @MGMT_SYSTEM = ISNULL(NULLIF(@MGMT_SYSTEM, ''), 'QMS');
+	IF NOT EXISTS (SELECT 1 FROM dbo.TB_M_MGMT_SYSTEM WHERE MGMT_SYSTEM_CODE = @MGMT_SYSTEM)
+	BEGIN
+		SET @RETURN_MSG = 'ERROR: Unknown management system ' + @MGMT_SYSTEM;
+		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
+		RETURN 0;
+	END
+
+	-- a code is unique among the active categories of one system (P3): PRO may exist in QMS and K3L
 	IF EXISTS (SELECT TOP 1 1 FROM [dbo].[TB_M_DOCUMENT]
- 	WHERE [DOCUMENT_CODE] = @DOCUMENT_CODE
+ 	WHERE [DOCUMENT_CODE] = @DOCUMENT_CODE AND MGMT_SYSTEM = @MGMT_SYSTEM
 	AND [DELETE_FLAG] = 0)
 	BEGIN
- 			SET @RETURN_MSG = 'ERROR: Data already exist Document Code = ' + @DOCUMENT_CODE;
+ 			SET @RETURN_MSG = 'ERROR: ' + @MGMT_SYSTEM + ' already has an active Document Category with code ' + @DOCUMENT_CODE;
 			EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
 			RETURN 0;
  	END
@@ -58,6 +69,7 @@ BEGIN TRY
 		[LEVEL],
 		FILE_PATH,
 		REVIEW_CYCLE_MONTHS,
+		MGMT_SYSTEM,
 		CREATED_DT,
 		CREATED_BY,
 		CHANGED_DT,
@@ -68,6 +80,7 @@ BEGIN TRY
 		@LEVEL,
 		@FILE_PATH,
 		@REVIEW_CYCLE_MONTHS,
+		@MGMT_SYSTEM,
 		GETDATE(),
 		@LOGIN_USER,
 		GETDATE(),

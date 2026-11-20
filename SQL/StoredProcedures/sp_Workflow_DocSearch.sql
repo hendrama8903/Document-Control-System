@@ -30,7 +30,8 @@ BEGIN
 			W.CREATOR_LEVEL,
 			W.DOCUMENT_ID,
 			W.IS_ACTIVE,
-			M.DOCUMENT_CODE,
+			-- a non-QMS category shows its system (K3L PRO): codes repeat across systems (P3, 2026-11-20)
+			CASE WHEN M.MGMT_SYSTEM IS NULL OR M.MGMT_SYSTEM = 'QMS' THEN M.DOCUMENT_CODE ELSE M.MGMT_SYSTEM + ' ' + M.DOCUMENT_CODE END AS DOCUMENT_CODE,
 			CAST(ISNULL(STUFF((
 				SELECT ', ' + P.POSITION_NAME
 				FROM dbo.TB_M_POSITION P
@@ -45,9 +46,10 @@ BEGIN
 				ORDER BY DD.WORKFLOW_SEQ
 				FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, '') AS VARCHAR(MAX)) AS POSITION_ID_ARR,
 			CAST(STUFF((
-				SELECT ', ' + ISNULL(P.POSITION_NAME, '?') + CASE WHEN DD.IS_MANDATORY = 1 THEN ' *' ELSE '' END
+				SELECT ', ' + ISNULL(P.POSITION_NAME, '?') + ISNULL(' / ' + AP.POSITION_NAME, '') + CASE WHEN DD.IS_MANDATORY = 1 THEN ' *' ELSE '' END
 				FROM dbo.TB_M_WORKFLOW_DOC_D DD
 				LEFT JOIN dbo.TB_M_POSITION P ON P.POSITION_ID = DD.POSITION_ID
+				LEFT JOIN dbo.TB_M_POSITION AP ON AP.POSITION_ID = DD.ALT_POSITION_ID   -- either-of-two (P4)
 				WHERE DD.WORKFLOW_DOC_ID = W.WORKFLOW_DOC_ID
 				ORDER BY DD.WORKFLOW_SEQ
 				FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, '') AS VARCHAR(MAX)) AS POSITION_NAME,
@@ -64,7 +66,9 @@ BEGIN
 						AND NOT EXISTS (SELECT 1 FROM dbo.TB_M_WORKFLOW_DOC_H C WHERE C.IS_ACTIVE = 1 AND C.DOCUMENT_ID = W.DOCUMENT_ID AND C.CREATOR_LEVEL = D.CREATOR_LEVEL)
 						ORDER BY D.CREATOR_LEVEL
 						FOR XML PATH(''), TYPE).value('.', 'VARCHAR(MAX)'), 1, 2, '')
-						+ ' not set for ' + ISNULL(M.DOCUMENT_CODE, '?') + ' - those creators use the default level workflow'
+						+ ' not set for ' + ISNULL(M.DOCUMENT_CODE, '?')
+						+ CASE WHEN ISNULL(M.MGMT_SYSTEM, 'QMS') = 'QMS' THEN ' - those creators use the default level workflow'
+						       ELSE ' - those creators cannot create it yet: ' + M.MGMT_SYSTEM + ' has no default workflow' END
 					END
 			END AS VARCHAR(MAX)) AS NOTES,
 			W.CREATED_DT,

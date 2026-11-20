@@ -44,6 +44,17 @@ BEGIN TRY
 	-- wwwroot/document/Template/{CODE}.xls(x) oleh DocumentMasterController,
 	-- terpisah dari kolom ini (request Hendra 2026-08-19).
 
+	-- a code is unique among the active categories of the same system (P3, 2026-11-20); the system
+	-- of a category is set when it is created and does not change here
+	IF EXISTS (SELECT 1 FROM dbo.TB_M_DOCUMENT O JOIN dbo.TB_M_DOCUMENT C ON C.DOCUMENT_ID = @DOCUMENT_ID
+	           WHERE O.DOCUMENT_ID <> @DOCUMENT_ID AND O.MGMT_SYSTEM = C.MGMT_SYSTEM AND O.DOCUMENT_CODE = @DOCUMENT_CODE
+	             AND O.DELETE_FLAG = 0 AND ISNULL(C.DELETE_FLAG, 0) = 0)
+	BEGIN
+		SET @RETURN_MSG = 'ERROR: This system already has an active Document Category with code ' + @DOCUMENT_CODE;
+		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
+		RETURN 0;
+	END
+
 	UPDATE [dbo].[TB_M_DOCUMENT]
 	SET DOCUMENT_CODE = @DOCUMENT_CODE,
 			DOCUMENT_NAME = @DOCUMENT_NAME,

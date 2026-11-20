@@ -102,7 +102,8 @@ namespace DMS.Controllers
 
                 // ---------- My Approval & My Documents ----------
                 List<DocumentMaintenance> waitingMe = allDocs
-                    .Where(x => x.STATUS == "0" && IsMe(x.CURRENT_APPROVER))
+                    // CURRENT_APPROVER = "approver[,alternate]" since P4 (either-of-two step, 2026-11-20)
+                    .Where(x => x.STATUS == "0" && (x.CURRENT_APPROVER ?? "").Split(',').Any(IsMe))
                     .OrderBy(x => x.CHANGED_DT ?? x.CREATED_DT)
                     .ToList();
                 var myApprovalList = waitingMe.Take(50).Select(x => new

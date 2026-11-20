@@ -13,6 +13,10 @@ namespace DMS.Models.DB
         public int? WORKFLOW_SEQ { get; set; }
         public string? APPROVER { get; set; }
         public string? APPROVER_NAME { get; set; }
+        // Either-of-two step (Management System P4, 2026-11-20): the alternate who may approve instead.
+        // Every SP read into this model returns both (sp_Approval_GetDetail / _GetHistoryDetail / _GetPendingByApprover).
+        public string? ALT_APPROVER { get; set; }
+        public string? ALT_APPROVER_NAME { get; set; }
         public string? APPROVER_POSITION { get; set; }
         public string? STATUS { get; set; }
         public string? STATUS_DESC { get; set; }

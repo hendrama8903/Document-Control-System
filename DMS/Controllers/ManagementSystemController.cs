@@ -8,8 +8,8 @@ namespace DMS.Controllers
 {
     /// <summary>
     /// Master Data > Management System (IMS tahap 1, 2026-11-19): QMS, K3L, SMK3, EMS ...
-    /// Each system has a number code for Level 1-2 numbers, an active flag (archived = no new
-    /// documents), its creators (none = everyone) and its Document Control. Tables:
+    /// Each system has a number code, a number pattern per level (P2, 2026-11-20), an active flag
+    /// (archived = no new documents), its creators (none = everyone) and its Document Control. Tables:
     /// TB_M_MGMT_SYSTEM / TB_M_MGMT_SYSTEM_USER (SQL/ManagementSystem_Migration.sql).
     /// </summary>
     public class ManagementSystemController : BaseController
@@ -18,6 +18,16 @@ namespace DMS.Controllers
         public const string FunctionAdd = "MGMTSYSTEM-ADD";
         public const string FunctionEdit = "MGMTSYSTEM-EDIT";
         private static readonly Regex CodePattern = new Regex("^[A-Z0-9]{2,10}$");
+
+        // Number patterns a level may use (P2, 2026-11-20; dbo.fn_DocumentNumber_Prefix builds them).
+        // COMPANY_SYSTEM and PARENT need the system's number code.
+        private static readonly string[][] LevelPatterns =
+        {
+            new[] { "COMPANY_YEAR", "COMPANY_SYSTEM" },
+            new[] { "COMPANY_PROCESS", "COMPANY_SYSTEM" },
+            new[] { "DEPARTMENT", "COMPANY_SYSTEM" },
+            new[] { "DEPARTMENT", "COMPANY_SYSTEM", "PARENT" }
+        };
 
         private readonly DBContext db;
 
@@ -66,6 +76,8 @@ namespace DMS.Controllers
 
             var data = OrgChangeService.Query(db, @"
                 SELECT S.MGMT_SYSTEM_CODE, S.MGMT_SYSTEM_NAME, S.STANDARD_REF, S.NUMBER_CODE, S.SORT_NO, S.IS_ACTIVE,
+                       dbo.fn_MgmtSystem_NumberPattern(S.MGMT_SYSTEM_CODE, 1) AS P1, dbo.fn_MgmtSystem_NumberPattern(S.MGMT_SYSTEM_CODE, 2) AS P2,
+                       dbo.fn_MgmtSystem_NumberPattern(S.MGMT_SYSTEM_CODE, 3) AS P3, dbo.fn_MgmtSystem_NumberPattern(S.MGMT_SYSTEM_CODE, 4) AS P4,
                        ISNULL(S.CHANGED_BY, S.CREATED_BY) AS CHANGED_BY, ISNULL(S.CHANGED_DT, S.CREATED_DT) AS CHANGED_DT,
                        (SELECT COUNT(DISTINCT D.DOCUMENT_CODE) FROM dbo.TB_R_DOCUMENT D
                         WHERE ISNULL(D.MGMT_SYSTEM, 'QMS') = S.MGMT_SYSTEM_CODE AND ISNULL(D.DELETE_FLAG, 0) = 0) AS DOCUMENTS
@@ -82,6 +94,7 @@ namespace DMS.Controllers
                         SortNo = Convert.ToInt32(r["SORT_NO"]),
                         Active = Convert.ToBoolean(r["IS_ACTIVE"]),
                         Documents = Convert.ToInt32(r["DOCUMENTS"]),
+                        Patterns = new[] { r["P1"] as string, r["P2"] as string, r["P3"] as string, r["P4"] as string },
                         ChangedBy = r["CHANGED_BY"] as string,
                         ChangedDt = r["CHANGED_DT"] as DateTime?,
                         Creators = People(code, "CREATOR"),
@@ -112,6 +125,8 @@ namespace DMS.Controllers
             public string NumberCode { get; set; }
             public int SortNo { get; set; }
             public bool Active { get; set; }
+            /// <summary>Number pattern of Level 1-4 (P2).</summary>
+            public List<string> Patterns { get; set; } = new List<string>();
             public List<string> Creators { get; set; } = new List<string>();
             public List<string> Controllers { get; set; } = new List<string>();
         }
@@ -133,6 +148,17 @@ namespace DMS.Controllers
                     "SELECT COUNT(*) FROM dbo.TB_M_MGMT_SYSTEM WHERE NUMBER_CODE = @N AND MGMT_SYSTEM_CODE <> @C", ("@N", number), ("@C", code))) > 0)
                 return Fail("Number code " + number + " is used by another system.");
 
+            // a pattern per level, from the list that level allows; the system code ones need a number code
+            var patterns = new string[4];
+            for (int i = 0; i < 4; i++)
+            {
+                string p = (m.Patterns != null && i < m.Patterns.Count ? m.Patterns[i] : null)?.Trim().ToUpperInvariant();
+                if (string.IsNullOrEmpty(p) || !LevelPatterns[i].Contains(p)) return Fail("Level " + (i + 1) + ": choose a number pattern.");
+                if (number == null && (p == "COMPANY_SYSTEM" || p == "PARENT"))
+                    return Fail("Level " + (i + 1) + ": this number pattern uses the number code. Fill in Number Code first.");
+                patterns[i] = p;
+            }
+
             string user = GetLoginUsername();
             var creators = (m.Creators ?? new List<string>()).Where(u => !string.IsNullOrWhiteSpace(u)).Distinct().ToList();
             var controllers = (m.Controllers ?? new List<string>()).Where(u => !string.IsNullOrWhiteSpace(u)).Distinct().ToList();
@@ -146,10 +172,12 @@ namespace DMS.Controllers
                 {
                     if (existing != null) return Fail("Code " + code + " already exists.");
                     OrgChangeService.Execute(db, @"INSERT INTO dbo.TB_M_MGMT_SYSTEM
-                        (MGMT_SYSTEM_CODE, MGMT_SYSTEM_NAME, STANDARD_REF, NUMBER_CODE, SORT_NO, IS_ACTIVE, CREATED_BY, CREATED_DT)
-                        VALUES (@C, @N, @S, @NUM, @SORT, @A, @U, GETDATE())",
+                        (MGMT_SYSTEM_CODE, MGMT_SYSTEM_NAME, STANDARD_REF, NUMBER_CODE, SORT_NO, IS_ACTIVE, CREATED_BY, CREATED_DT,
+                         NUMBER_PATTERN_L1, NUMBER_PATTERN_L2, NUMBER_PATTERN_L3, NUMBER_PATTERN_L4)
+                        VALUES (@C, @N, @S, @NUM, @SORT, @A, @U, GETDATE(), @P1, @P2, @P3, @P4)",
                         ("@C", code), ("@N", name), ("@S", Blank(m.Standard)), ("@NUM", (object)number ?? DBNull.Value),
-                        ("@SORT", m.SortNo), ("@A", m.Active), ("@U", user));
+                        ("@SORT", m.SortNo), ("@A", m.Active), ("@U", user),
+                        ("@P1", patterns[0]), ("@P2", patterns[1]), ("@P3", patterns[2]), ("@P4", patterns[3]));
                 }
                 else
                 {
@@ -163,9 +191,12 @@ namespace DMS.Controllers
                             "SELECT COUNT(*) FROM dbo.TB_M_MGMT_SYSTEM WHERE IS_ACTIVE = 1 AND MGMT_SYSTEM_CODE <> @C", ("@C", code))) == 0)
                         return Fail("At least one system must stay active.");
                     OrgChangeService.Execute(db, @"UPDATE dbo.TB_M_MGMT_SYSTEM SET MGMT_SYSTEM_NAME = @N, STANDARD_REF = @S, NUMBER_CODE = @NUM,
-                        SORT_NO = @SORT, IS_ACTIVE = @A, CHANGED_BY = @U, CHANGED_DT = GETDATE() WHERE MGMT_SYSTEM_CODE = @C",
+                        SORT_NO = @SORT, IS_ACTIVE = @A, CHANGED_BY = @U, CHANGED_DT = GETDATE(),
+                        NUMBER_PATTERN_L1 = @P1, NUMBER_PATTERN_L2 = @P2, NUMBER_PATTERN_L3 = @P3, NUMBER_PATTERN_L4 = @P4
+                        WHERE MGMT_SYSTEM_CODE = @C",
                         ("@C", code), ("@N", name), ("@S", Blank(m.Standard)), ("@NUM", (object)number ?? DBNull.Value),
-                        ("@SORT", m.SortNo), ("@A", m.Active), ("@U", user));
+                        ("@SORT", m.SortNo), ("@A", m.Active), ("@U", user),
+                        ("@P1", patterns[0]), ("@P2", patterns[1]), ("@P3", patterns[2]), ("@P4", patterns[3]));
                 }
 
                 OrgChangeService.Execute(db, "DELETE FROM dbo.TB_M_MGMT_SYSTEM_USER WHERE MGMT_SYSTEM_CODE = @C", ("@C", code));

@@ -5,6 +5,14 @@ var gCanDownload = documentMasterConfig.downloadFilePathFlag == "True";
 var gTemplateCodes = documentMasterConfig.templateCodes;
 var gTemplateInfo = documentMasterConfig.templateInfo;
 
+// Management System P3 (2026-11-20): a category belongs to one system, and a code may repeat across
+// systems, so its signing template file is named by a key: QMS the code (PRO), others SYSTEM_CODE (K3L_PRO)
+function dmTemplateKeyOf(system, code) {
+    return !system || system === "QMS" ? code : system + "_" + code;
+}
+function dmRowTemplateKey(row) { return row.TEMPLATE_KEY || row.DOCUMENT_CODE; }
+function dmFormTemplateKey() { return dmTemplateKeyOf($('#addEditMgmtSystem').val() || "QMS", $('#addEditDocumentCode').val()); }
+
 function updateActionButtons() {
     var row = getSelectedRowData();
     var selected = row != null;
@@ -22,7 +30,7 @@ function dmRenderStats(data) {
     data = data.filter(function (r) { return r.DELETE_FLAG != 1; });
     var total = data.length;
     var levels = new Set(data.map(function (r) { return r.LEVEL_VAL; }).filter(function (v) { return v != null; })).size;
-    var withTemplate = data.filter(function (r) { return gTemplateCodes.indexOf(r.DOCUMENT_CODE) !== -1; }).length;
+    var withTemplate = data.filter(function (r) { return gTemplateCodes.indexOf(dmRowTemplateKey(r)) !== -1; }).length;
 
     var lastUpdated = null;
     data.forEach(function (r) {
@@ -105,6 +113,12 @@ $(document).ready(function () {
                     container.text(pageIndex * pageSize + options.row.rowIndex + 1);
                 }
             },
+            {
+                dataField: "MGMT_SYSTEM", caption: "System", width: 90, alignment: "center", fixed: true, fixedPosition: "left",
+                cellTemplate: function (container, options) {
+                    $("<span>").addClass("dm-sys dm-sys-" + String(options.value || "QMS").toLowerCase()).text(options.value || "QMS").appendTo(container);
+                }
+            },
             { dataField: "DOCUMENT_CODE", caption: "Document Code", fixed: true, fixedPosition: "left" },
             { dataField: "DOCUMENT_NAME", caption: "Document Name" },
             { dataField: "LEVEL_VAL", caption: "Level", alignment: "center" },
@@ -139,11 +153,11 @@ $(document).ready(function () {
                 dataField: "DOCUMENT_CODE",
                 caption: "Signing Template",
                 calculateCellValue: function (row) {
-                    var info = gTemplateInfo[row.DOCUMENT_CODE];
+                    var info = gTemplateInfo[dmRowTemplateKey(row)];
                     return info ? info.fileName : "";
                 },
                 cellTemplate: function (container, options) {
-                    var info = gTemplateInfo[options.data.DOCUMENT_CODE];
+                    var info = gTemplateInfo[dmRowTemplateKey(options.data)];
                     if (!info) {
                         $("<span>").css({ color: "#98A2B3" }).html('<i class="fa fa-minus-circle"></i> No template').appendTo(container);
                         return;
@@ -226,9 +240,9 @@ function openRowActionMenu($btn, row) {
         }));
     }
 
-    if (gTemplateCodes.indexOf(row.DOCUMENT_CODE) !== -1) {
+    if (gTemplateCodes.indexOf(dmRowTemplateKey(row)) !== -1) {
         $menu.append(menuItem("dp-menu-download-template", "fa-file-excel-o", "Download Template", function () {
-            onDownloadTemplate(row.DOCUMENT_CODE);
+            onDownloadTemplate(dmRowTemplateKey(row));
         }));
     }
 
@@ -252,6 +266,9 @@ var gFilePath = null;
 
 $(document).ready(function() {
     setDataSelect2WithParam("addEditLevel", documentMasterConfig.urls.systemValues, "- Choose -", "LEVEL_CODE");
+    (documentMasterConfig.mgmtSystems || []).forEach(function (sys) {
+        $('<option>').val(sys.code).text(sys.code + " - " + sys.name).appendTo('#addEditMgmtSystem');
+    });
 
     $("#btn_add").on("click", function() {
         onAddPrepare();
@@ -287,6 +304,7 @@ function onAddPrepare() {
     $('#addEditDocumentName').val("");
     $('#addEditLevel').val("").trigger("change");
     $('#addEditReviewCycleMonths').val("");
+    $('#addEditMgmtSystem').val("QMS").prop('disabled', false);
 
     $('#addEditDocumentCode').prop('disabled', false);
     $('#addEditDocumentName').prop('disabled', false);
@@ -326,15 +344,16 @@ function onEditPrepare() {
                 $('#addEditDocumentName').val(data.DOCUMENT_NAME);
                 $('#addEditLevel').select2("trigger", "select", { data: { id: data.LEVEL, text: data.LEVEL_VAL } });
                 $('#addEditReviewCycleMonths').val(data.REVIEW_CYCLE_MONTHS);
+                $('#addEditMgmtSystem').val(data.MGMT_SYSTEM || "QMS").prop('disabled', true);   // set at creation
 
                 resetUploadBox();
-                var existingTemplate = gTemplateInfo[data.DOCUMENT_CODE];
+                var existingTemplate = gTemplateInfo[data.TEMPLATE_KEY || data.DOCUMENT_CODE];
                 if (existingTemplate) {
                     showUploadBoxFile(existingTemplate.fileName, "(" + existingTemplate.sizeKb + " KB) - existing template");
                     if (documentMasterConfig.deleteFilePathFlag != "False") {
                         $('#btn_delete_filepath').show();
                     }
-                    runTemplateCheck(null, data.DOCUMENT_CODE);
+                    runTemplateCheck(null, data.TEMPLATE_KEY || data.DOCUMENT_CODE);
                 }
 
                 $('#addEditDocumentCode').prop('disabled', true);
@@ -462,7 +481,7 @@ function runTemplateCheck(file, code) {
 
 $(document).on('click', '#btn_previewTemplate', function () {
     var files = $('#attachmentPath')[0].files;
-    var code = $('#addEditDocumentCode').val();
+    var code = dmFormTemplateKey();
     var previewWindow = window.open("", "_blank"); // dibuka dulu supaya tidak diblok popup blocker
     popUpProgressShow();
 
@@ -520,7 +539,7 @@ $(document).on('change', '#addEditLevel', function () {
     if (!$('#dmfTemplateCheck').is(":visible")) return;
     var files = $('#attachmentPath')[0].files;
     if (files && files.length > 0) runTemplateCheck(files[0], null);
-    else if (gScreenMode === 'EDIT') runTemplateCheck(null, $('#addEditDocumentCode').val());
+    else if (gScreenMode === 'EDIT') runTemplateCheck(null, dmFormTemplateKey());
 });
 
 function addEditData() {
@@ -531,6 +550,7 @@ function addEditData() {
     data.append("screenMode", gScreenMode);
     data.append("DOCUMENT_CODE", $('#addEditDocumentCode').val());
     data.append("DOCUMENT_NAME", $('#addEditDocumentName').val());
+    data.append("MGMT_SYSTEM", $('#addEditMgmtSystem').val() || "QMS");
     if (level == null || level == "null") {
         data.append("LEVEL", "");
     } else {
@@ -564,7 +584,7 @@ function addEditData() {
                 // Template" & KPI "With Template" langsung sinkron tanpa perlu
                 // reload halaman.
                 if (files.length > 0) {
-                    var code = $('#addEditDocumentCode').val();
+                    var code = dmFormTemplateKey();
                     var ext = files[0].name.substring(files[0].name.lastIndexOf('.'));
                     gTemplateInfo[code] = { fileName: code + ext, sizeKb: Math.ceil(files[0].size / 1024) };
                     if (gTemplateCodes.indexOf(code) === -1) {
@@ -651,12 +671,12 @@ function deleteAttachment() {
         url: documentMasterConfig.urls.removeSigningTemplate,
         dataType: 'json',
         data: {
-            code: $('#addEditDocumentCode').val()
+            code: dmFormTemplateKey()
         },
         success: function(result) {
             if (result.status != false) {
                 resetUploadBox();
-                var code = $('#addEditDocumentCode').val();
+                var code = dmFormTemplateKey();
                 delete gTemplateInfo[code];
                 var idx = gTemplateCodes.indexOf(code);
                 if (idx !== -1) {

@@ -16,7 +16,13 @@ CREATE OR ALTER PROCEDURE [dbo].[sp_generate_doc_no]
 	@pReturnMsg AS VARCHAR(500) OUTPUT,
 	-- Management System (2026-11-19): its NUMBER_CODE (e.g. K3L) replaces the year (Level 1) and
 	-- the process code (Level 2), e.g. HMMI/PRO/K3L/006. NULL = the QMS pattern. Last, by name.
-	@pSystemCode AS VARCHAR(10) = NULL
+	@pSystemCode AS VARCHAR(10) = NULL,
+	-- Management System P2 (2026-11-20): the system code (QMS / K3L ...) - its pattern per level
+	-- (TB_M_MGMT_SYSTEM.NUMBER_PATTERN_Ln, dbo.fn_DocumentNumber_Prefix) builds the prefix and
+	-- @pSystemCode is then not used. @pParentCode: the parent document of a PARENT-pattern level
+	-- (HMMI/FR/K3L/PRO-001/001). Both last, by name; without @pMgmtSystem the pattern before P2.
+	@pMgmtSystem AS VARCHAR(10) = NULL,
+	@pParentCode AS VARCHAR(50) = NULL
 
 AS
 BEGIN
@@ -29,6 +35,17 @@ BEGIN
 	set @vSeq1 = 0;
 	SET @pReturnMsg = NULL;
 
+	IF NULLIF(@pMgmtSystem, '') IS NOT NULL
+	BEGIN
+		SET @vDocNo = dbo.fn_DocumentNumber_Prefix(@pDocLevel, @pMgmtSystem, @pCompanyCode, @pDocCode, @pProcessCode,
+			@pDivCode, @pDeptCode, @pSectionCode, @pDate, @pParentCode);
+		IF @vDocNo IS NULL
+		BEGIN
+			SET @pReturnMsg = 'ERROR: The document number could not be made: a part its pattern needs is missing (category, process, department, section or parent document).';
+			RETURN;
+		END
+	END
+	ELSE
 	-- Bangun prefix (belum termasuk 3 digit nomor urut) - persis pola lama, per level
 	IF @pDocLevel = 1
 	   BEGIN
@@ -50,6 +67,13 @@ BEGIN
 		   BEGIN
 			    SET @vDocNo = @pDivCode + '/'+  @pDocCode + '-' + @pDeptCode + '-' + @pSectionCode
 			 END;
+
+	-- the number has to fit TB_R_DOCUMENT.DOCUMENT_CODE (25) with its /001: never cut it short
+	IF LEN(@vDocNo) + 4 > 25
+	BEGIN
+		SET @pReturnMsg = 'ERROR: The document number ' + @vDocNo + '/001 is longer than 25 characters. Use shorter codes.';
+		RETURN;
+	END
 
 	IF @pManualSeq IS NOT NULL
 	BEGIN

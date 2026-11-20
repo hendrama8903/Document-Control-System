@@ -300,6 +300,16 @@ function buildDetailTable() {
                 }
             },
             {
+                // an either-of-two step shows both positions (Management System P4, 2026-11-20)
+                "targets": [1],
+                "render": function (data, type, row) {
+                    var text = $("<div>").text(data || "").html();
+                    return row.ALT_POSITION_NAME
+                        ? text + ' <span class="wfd-alt-or">or</span> ' + $("<div>").text(row.ALT_POSITION_NAME).html()
+                        : text;
+                }
+            },
+            {
                 "targets": [2],
                 "className": "hide"
             },
@@ -405,7 +415,9 @@ function mapDetailRows(data) {
             POSITION_NAME: d.POSITION_NAME,
             POSITION_ID  : d.POSITION_ID,
             IS_MANDATORY : d.IS_MANDATORY === true,
-            LABEL        : d.LABEL
+            LABEL        : d.LABEL,
+            ALT_POSITION_ID  : d.ALT_POSITION_ID,
+            ALT_POSITION_NAME: d.ALT_POSITION_NAME
         };
     });
 }
@@ -452,6 +464,7 @@ $(document).ready(function() {
     // pilihan per level, berisi semua jabatan di level itu.
     setDataSelect2("addEditPositionName", workflowDocConfig.urls.getCreatorLevels, "- Choose -");
     setDataSelect2("addEditPositionName2", workflowDocConfig.urls.getPositionName, "- Choose -");
+    setDataSelect2("addEditAltPosition", workflowDocConfig.urls.getPositionName, "- None -");   // either-of-two step (P4)
     setCategorySelect("");
 
     $("#addEditWorkflowDocLevel").on("change", function () {
@@ -709,6 +722,7 @@ function refreshDetailActionButton() {
 function onClearDetail() {
     $('#addEditWorkflowSeq').val(seq).trigger("change");
     $('#addEditPositionName2').val("").trigger("change");
+    $('#addEditAltPosition').find('option').remove().end().val("").trigger("change");
     $('#addEditMandatory').prop("checked", false);
 
     $("#addEditWorkflowSeq").prop("disabled", false);
@@ -727,6 +741,8 @@ function onSelectDetail($row) {
 
     $('#addEditWorkflowSeq').val(d.WORKFLOW_SEQ).trigger("change");
     $('#addEditPositionName2').select2("trigger", "select", { data: { id: d.POSITION_ID, text: d.POSITION_NAME } });
+    $('#addEditAltPosition').find('option').remove().end().val("").trigger("change");
+    if (d.ALT_POSITION_ID) $('#addEditAltPosition').select2("trigger", "select", { data: { id: d.ALT_POSITION_ID, text: d.ALT_POSITION_NAME } });
     $('#addEditMandatory').prop("checked", d.IS_MANDATORY === true);
 
     $("#addEditWorkflowSeq").prop("disabled", true);
@@ -740,6 +756,9 @@ function onSelectDetail($row) {
 
 function readDetailForm(previous) {
     var positionId = $('#addEditPositionName2').val();
+    var altId = $('#addEditAltPosition').val() || null;
+    if (altId && String(altId) === String(positionId)) altId = null;   // the same position twice is one
+    var altData = altId ? $('#addEditAltPosition').select2('data')[0] : null;
     return {
         "WORKFLOW_SEQ" : $('#addEditWorkflowSeq').val(),
         "POSITION_NAME": $('#addEditPositionName2').select2('data')[0].text,
@@ -747,7 +766,10 @@ function readDetailForm(previous) {
         "IS_MANDATORY" : $('#addEditMandatory').is(':checked'),
         // Label lama ("Dibuat Oleh", dst.) dipertahankan selama jabatannya
         // tidak diganti; jabatan baru -> label = nama jabatan (diisi SP).
-        "LABEL"        : previous && String(previous.POSITION_ID) == String(positionId) ? previous.LABEL : null
+        "LABEL"        : previous && String(previous.POSITION_ID) == String(positionId)
+                             && String(previous.ALT_POSITION_ID || "") == String(altId || "") ? previous.LABEL : null,
+        "ALT_POSITION_ID"  : altId,
+        "ALT_POSITION_NAME": altData ? altData.text : null
     };
 }
 

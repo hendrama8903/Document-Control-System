@@ -17,6 +17,9 @@ namespace DMS.Models.DB
         public bool? IS_MANDATORY { get; set; }
         // Alur nonaktif tidak dipakai dokumen baru (2026-11-07). FromSqlRaw: wajib ada di sp_Workflow_DocGetByCode/GetByName.
         public bool? IS_ACTIVE { get; set; }
+        // Either-of-two step (Management System P4, 2026-11-20). FromSqlRaw: in sp_Workflow_DocGetByCode/GetByName.
+        public int? ALT_POSITION_ID { get; set; }
+        public string? ALT_POSITION_NAME { get; set; }
     }
     public partial class WorkflowDocArr : BaseModel
     {

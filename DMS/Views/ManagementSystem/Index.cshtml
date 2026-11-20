@@ -11,7 +11,7 @@
             <div class="dp-card">
                 <div class="ms-intro">
                     <i class="fa fa-info-circle"></i>
-                    <span>Each document belongs to one system. The <b>number code</b> goes into Level 1-2 numbers (HMMI/PRO/<b>K3L</b>/001). Archived systems take no new documents.</span>
+                    <span>Each document belongs to one system. Each level has its own <b>number pattern</b>, e.g. HMMI/SOP/<b>K3L</b>/001 or a form under its parent HMMI/FR/<b>K3L</b>/PRO-001/001. A new pattern applies to new documents only. Archived systems take no new documents.</span>
                 </div>
                 <div class="box-header dp-toolbar">
                     <div class="dp-toolbar-left">
@@ -66,12 +66,32 @@
                         <input id="msSortNo" class="form-control" type="number" min="0" value="0" />
                     </div>
                 </div>
-                <label class="dvf-label" for="msCreators">Creators</label>
-                <select id="msCreators" class="form-control" multiple="multiple" style="width:100%"></select>
-                <div class="ms-hint">Empty = every user may create documents of this system.</div>
-                <label class="dvf-label" for="msControllers">Document Control</label>
-                <select id="msControllers" class="form-control" multiple="multiple" style="width:100%"></select>
-                <div class="ms-hint">Sees, prints and stamps this system's documents. Empty = DOC-CONTROL users not assigned to another system.</div>
+                @* Number pattern per level (P2, 2026-11-20); the example follows the number code *@
+                <label class="dvf-label">Number Pattern <span class="text-red">*</span></label>
+                <div class="ms-patterns" id="msPatterns">
+                    @for (int level = 1; level <= 4; level++)
+                    {
+                        <div class="ms-pattern-row">
+                            <span class="ms-pattern-level">Level @level</span>
+                            <select class="form-control ms-pattern" id="msPattern@(level)" data-level="@level"></select>
+                            <span class="ms-num ms-pattern-example" id="msPatternExample@(level)"></span>
+                        </div>
+                    }
+                </div>
+                <div class="ms-hint">A changed pattern numbers new documents only; numbers already given stay. A parent document is optional for its forms.</div>
+                @* People pickers: chips with initials, the count beside the label (2026-11-20) *@
+                <div class="ms-people-head">
+                    <label class="dvf-label" for="msCreators">Creators</label>
+                    <span class="ms-count" id="msCreatorsCount"></span>
+                </div>
+                <select id="msCreators" class="form-control ms-people" multiple="multiple" style="width:100%"></select>
+                <div class="ms-hint">Who may create and revise this system's documents. Empty = every user.</div>
+                <div class="ms-people-head">
+                    <label class="dvf-label" for="msControllers">Document Control</label>
+                    <span class="ms-count" id="msControllersCount"></span>
+                </div>
+                <select id="msControllers" class="form-control ms-people" multiple="multiple" style="width:100%"></select>
+                <div class="ms-hint">Who registers, prints, stamps and distributes this system's documents. Empty = the Document Control users who are not listed for any system (e.g. QA).</div>
                 <label class="ms-check"><input type="checkbox" id="msActive" checked /> Active (takes new documents)</label>
                 <div class="ms-hint" id="msNumberLock" style="display:none;">The number code is fixed: documents already carry it.</div>
             </div>

@@ -43,15 +43,20 @@
                 </div>
                 <div class="wfd-card">
                     <div class="row">
-                        <div class="col-md-3 form-group">
+                        <div class="col-md-2 form-group">
                             <label>Level<span class="text-red"> *</span></label>
                             <div class="wfd-select-icon"><i class="fa fa-bar-chart"></i><select class="form-control select2s" id="addEditWorkflowSeq"></select></div>
                         </div>
-                        <div class="col-md-6 form-group">
+                        <div class="col-md-4 form-group">
                             <label>Position Name<span class="text-red"> *</span></label>
                             <div class="wfd-select-icon"><i class="fa fa-briefcase"></i><select class="form-control" id="addEditPositionName2"></select></div>
                         </div>
-                        <div class="col-md-3 form-group">
+                        @* Management System P4 (2026-11-20): either of two positions approves the step *@
+                        <div class="col-md-4 form-group">
+                            <label title="Optional. The holder of this position may approve the step instead - either one is enough (e.g. Dept. Head / Sekretaris P2K3).">Or (alternative)</label>
+                            <div class="wfd-select-icon"><i class="fa fa-random"></i><select class="form-control" id="addEditAltPosition"></select></div>
+                        </div>
+                        <div class="col-md-2 form-group">
                             <label>&nbsp;</label>
                             <label class="wfd-check" title="If nobody holds this position for the document creator, the document cannot be submitted. Unchecked steps are skipped instead.">
                                 <input type="checkbox" id="addEditMandatory" /> Mandatory
