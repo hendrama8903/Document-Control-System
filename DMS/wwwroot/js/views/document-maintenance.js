@@ -2978,7 +2978,10 @@ function validateAddForm() {
     req('#addEditDate');
     req('#addEditDocumentLevel');
     req('#addEditDocumentCode');
-    if (markVisible('#mandatoryMarkProcessCode')) req('#addEditProcessCode');
+    // a system with its own number code (K3L) has no process code, whatever the mark shows (the
+    // revision data and the system arrive in two requests, in either order)
+    var sysOwnNumber = !!(dmMgmtSystemOf($('#addEditMgmtSystem').val()) || {}).NumberCode;
+    if (markVisible('#mandatoryMarkProcessCode') && !sysOwnNumber) req('#addEditProcessCode');
     req('#addEditClassified');
     req('#addEditDocumentName');
     if ($('#addEditExternal').is(':checked')) {
