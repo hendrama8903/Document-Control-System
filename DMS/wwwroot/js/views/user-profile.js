@@ -163,6 +163,18 @@ function confirmSaveProfile() {
     var confirmPassword = $("#addEditConfirmPassword").val();
     var oldPassword = $("#addEditOldPassword").val();
 
+    // First login with a temporary password: the new password is the point of this visit.
+    if (userProfileConfig.mustChangePassword && !newPassword) {
+        showErrorMesgGrowl("Enter a new password to continue.");
+        $("#addEditPassword").focus();
+        return;
+    }
+
+    if (newPassword && (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword))) {
+        showErrorMesgGrowl("Password must be at least 8 characters and contain letters and numbers.");
+        return;
+    }
+
     if (newPassword || confirmPassword || oldPassword) {
         if (!newPassword || !confirmPassword) {
             showErrorMesgGrowl("New Password and Confirm New Password must both be filled to change the password.");
@@ -216,6 +228,10 @@ function saveProfileData() {
             if (result.status == true) {
                 showSuccessMesgGrowl(result.message);
                 gAvatarFile = null;
+                if (userProfileConfig.mustChangePassword && newPassword) {
+                    window.location.href = userProfileConfig.homeUrl;
+                    return;
+                }
                 getProfileData();
             } else {
                 showErrorMesgGrowl(result.message);

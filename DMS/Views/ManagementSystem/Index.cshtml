@@ -9,15 +9,21 @@
     <div class="row">
         <div class="col-xs-12">
             <div class="dp-card">
-                <div class="ms-intro">
-                    <i class="fa fa-info-circle"></i>
-                    <span>Each document belongs to one system. Each level has its own <b>number pattern</b>, e.g. HMMI/SOP/<b>K3L</b>/001 or a form under its parent HMMI/FR/<b>K3L</b>/PRO-001/001. A new pattern applies to new documents only. Archived systems take no new documents.</span>
-                </div>
                 <div class="box-header dp-toolbar">
                     <div class="dp-toolbar-left">
+                        @* same actions as the other master pages (2026-11-21); each one is a function in Role settings *@
                         @if ((bool)ViewData["Add"])
                         {
                             <button type="button" class="dp-btn dp-btn-primary" id="btn_add"><i class="fa fa-plus"></i> New</button>
+                        }
+                        @if ((bool)ViewData["Edit"])
+                        {
+                            <button type="button" class="dp-btn dp-btn-outline" id="btn_edit" disabled><i class="fa fa-pencil-square-o"></i> Edit</button>
+                        }
+                        @if ((bool)ViewData["Delete"])
+                        {
+                            <button type="button" class="dp-btn dp-btn-outline" id="btn_delete" disabled><i class="fa fa-power-off"></i> <span>Deactivate</span></button>
+                            <button type="button" class="dp-btn dp-btn-outline-danger" id="btn_remove" disabled title="Delete a system that has no documents and no categories"><i class="fa fa-trash-o"></i> Delete</button>
                         }
                     </div>
                     <div class="dp-toolbar-right">
@@ -66,33 +72,31 @@
                         <input id="msSortNo" class="form-control" type="number" min="0" value="0" />
                     </div>
                 </div>
-                @* Number pattern per level (P2, 2026-11-20); the example follows the number code *@
-                <label class="dvf-label">Number Pattern <span class="text-red">*</span></label>
-                <div class="ms-patterns" id="msPatterns">
-                    @for (int level = 1; level <= 4; level++)
-                    {
-                        <div class="ms-pattern-row">
-                            <span class="ms-pattern-level">Level @level</span>
-                            <select class="form-control ms-pattern" id="msPattern@(level)" data-level="@level"></select>
-                            <span class="ms-num ms-pattern-example" id="msPatternExample@(level)"></span>
-                        </div>
-                    }
-                </div>
-                <div class="ms-hint">A changed pattern numbers new documents only; numbers already given stay. A parent document is optional for its forms.</div>
+                <div class="ms-hint">The number pattern of each level is set in Master Data &gt; Document Numbering.</div>
                 @* People pickers: chips with initials, the count beside the label (2026-11-20) *@
                 <div class="ms-people-head">
                     <label class="dvf-label" for="msCreators">Creators</label>
                     <span class="ms-count" id="msCreatorsCount"></span>
                 </div>
                 <select id="msCreators" class="form-control ms-people" multiple="multiple" style="width:100%"></select>
-                <div class="ms-hint">Who may create and revise this system's documents. Empty = every user.</div>
+                <div class="ms-hint">People who may create and revise this system's documents besides the creating departments (e.g. someone appointed from another department).</div>
+                @* Creating departments (P6, 2026-11-25); the minimum maker per level is the Approval Workflow's *@
+                <div class="ms-people-head">
+                    <label class="dvf-label" for="msCreatorDepts">Creating Departments</label>
+                    <span class="ms-count" id="msCreatorDeptsCount"></span>
+                </div>
+                <select id="msCreatorDepts" class="form-control" multiple="multiple" style="width:100%"></select>
+                <div class="ms-hint">Their people, and the head of their division, may create this system's documents. No department and no creator = every user.</div>
+                @* off for now: all registered documents are controlled by QMS (ManagementSystemController.DocumentControlPerSystem) *@
+                @if ((bool)ViewData["ControlPerSystem"])
+                {
                 <div class="ms-people-head">
                     <label class="dvf-label" for="msControllers">Document Control</label>
                     <span class="ms-count" id="msControllersCount"></span>
                 </div>
                 <select id="msControllers" class="form-control ms-people" multiple="multiple" style="width:100%"></select>
                 <div class="ms-hint">Who registers, prints, stamps and distributes this system's documents. Empty = the Document Control users who are not listed for any system (e.g. QA).</div>
-                <label class="ms-check"><input type="checkbox" id="msActive" checked /> Active (takes new documents)</label>
+                }
                 <div class="ms-hint" id="msNumberLock" style="display:none;">The number code is fixed: documents already carry it.</div>
             </div>
             <div class="dvf-footer">
@@ -107,9 +111,14 @@
     var managementSystemConfig = {
         canAdd: @(((bool)ViewData["Add"]) ? "true" : "false"),
         canEdit: @(((bool)ViewData["Edit"]) ? "true" : "false"),
+        canDelete: @(((bool)ViewData["Delete"]) ? "true" : "false"),
+        controlPerSystem: @(((bool)ViewData["ControlPerSystem"]) ? "true" : "false"),
         urls: {
             search: "@Url.Action("Search", "ManagementSystem")",
+            setActive: "@Url.Action("SetActive", "ManagementSystem")",
+            remove: "@Url.Action("Delete", "ManagementSystem")",
             users: "@Url.Action("Users", "ManagementSystem")",
+            departments: "@Url.Action("Departments", "ManagementSystem")",
             save: "@Url.Action("Save", "ManagementSystem")"
         }
     };

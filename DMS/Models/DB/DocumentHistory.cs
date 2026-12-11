@@ -47,6 +47,13 @@ namespace DMS.Models.DB
         public string? DOCUMENT_TRANSACTION_NAME { get; set; }
         public int? DELETE_FLAG { get; set; }
 
+        // P4D registration rejected by QMS (2026-12-10); null when it was not
+        public int? P4D_CTRL_ID { get; set; }
+        public string? P4D_REJECT_REASON { get; set; }
+        public string? P4D_REJECTED_BY { get; set; }
+        public DateTime? P4D_REJECTED_DT { get; set; }
+        public int? P4D_MARKUP_COUNT { get; set; }
+
         [NotMapped]
         public string? NOT_EXIST_FLAG { get; set; }
         [NotMapped]

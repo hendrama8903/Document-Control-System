@@ -1,0 +1,77 @@
+/* P4D Receive / Accept / Reject dialog (2026-11-26) */
+#modalApproveReject .modal-dialog { width: 560px; max-width: 94vw; }
+#modalApproveReject .modal-content { border: none; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; max-height: 90vh; font-family: 'Inter', sans-serif; }
+
+#modalApproveReject .pd-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 16px 20px; background: linear-gradient(135deg, #2450D8, #1C3FA6); color: #fff; }
+#modalApproveReject.is-reject .pd-head { background: linear-gradient(135deg, #D92D20, #B42318); }
+#modalApproveReject .pd-head-icon { flex: none; width: 38px; height: 38px; border-radius: 9px; background: rgba(255,255,255,.18); display: flex; align-items: center; justify-content: center; font-size: 16px; }
+#modalApproveReject .pd-head-text { min-width: 0; flex: 1; }
+#modalApproveReject .pd-title { font-size: 15.5px; font-weight: 700; }
+#modalApproveReject .pd-sub { font-size: 12px; color: rgba(255,255,255,.88); margin-top: 1px; }
+#modalApproveReject .pd-close { background: none; border: none; color: rgba(255,255,255,.9); font-size: 18px; padding: 6px; cursor: pointer; }
+#modalApproveReject .pd-close:hover { color: #fff; }
+
+#modalApproveReject .pd-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 18px 20px 16px; }
+
+/* where the registration is in the flow */
+#modalApproveReject .pd-steps { list-style: none; display: flex; margin: 0 0 16px; padding: 0; }
+#modalApproveReject .pd-steps li { flex: 1; position: relative; text-align: center; font-size: 11.5px; color: #98A2B3; font-weight: 500; }
+#modalApproveReject .pd-steps li::before { content: ""; position: absolute; top: 7px; left: -50%; right: 50%; height: 2px; background: #E4E7EC; }
+#modalApproveReject .pd-steps li:first-child::before { display: none; }
+#modalApproveReject .pd-dot { position: relative; z-index: 1; display: block; width: 16px; height: 16px; margin: 0 auto 5px; border-radius: 50%; background: #fff; border: 2px solid #D0D5DD; }
+#modalApproveReject .pd-steps li.done { color: #344054; }
+#modalApproveReject .pd-steps li.done .pd-dot { background: #12B76A; border-color: #12B76A; }
+#modalApproveReject .pd-steps li.done::before,
+#modalApproveReject .pd-steps li.current::before { background: #12B76A; }
+#modalApproveReject .pd-steps li.current { color: #1C3FA6; font-weight: 700; }
+#modalApproveReject .pd-steps li.current .pd-dot { border-color: #2450D8; box-shadow: 0 0 0 4px rgba(36,80,216,.15); background: #2450D8; }
+#modalApproveReject.is-reject .pd-steps li.current { color: #B42318; }
+#modalApproveReject.is-reject .pd-steps li.current .pd-dot { border-color: #D92D20; background: #D92D20; box-shadow: 0 0 0 4px rgba(217,45,32,.15); }
+
+/* the document to check the hardcopy against */
+#modalApproveReject .pd-card { border: 1px solid #E4E7EC; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 2px rgba(16,24,40,.05); }
+#modalApproveReject .pd-card-head { padding: 12px 14px 10px; background: #F8FAFF; border-bottom: 1px solid #EEF1F5; }
+#modalApproveReject .pd-card-id { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#modalApproveReject .pd-code { font-size: 14px; font-weight: 700; color: #101828; font-variant-numeric: tabular-nums; word-break: break-all; }
+#modalApproveReject .pd-rev { font-size: 11px; font-weight: 600; color: #1C3FA6; background: #EAF1FD; border-radius: 999px; padding: 1px 8px; }
+#modalApproveReject .pd-rev:empty { display: none; }
+#modalApproveReject .pd-name { margin-top: 4px; font-size: 13.5px; color: #344054; line-height: 1.4; word-break: break-word; }
+#modalApproveReject .pd-facts { display: grid; grid-template-columns: auto 1fr; gap: 7px 14px; margin: 0; padding: 12px 14px; font-size: 12.5px; }
+#modalApproveReject .pd-facts:empty { display: none; }
+#modalApproveReject .pd-facts dt { color: #667085; font-weight: 500; white-space: nowrap; }
+#modalApproveReject .pd-facts dd { margin: 0; color: #101828; min-width: 0; word-break: break-word; }
+#modalApproveReject .pd-facts .pd-muted { color: #667085; }
+#modalApproveReject .pd-facts .pd-note { font-style: italic; color: #344054; }
+#modalApproveReject .pd-card-foot { display: flex; justify-content: flex-end; padding: 0 14px 12px; }
+#modalApproveReject .pd-view { border: 1px solid #D5DDE8; background: #fff; border-radius: 8px; padding: 5px 12px; font-size: 12.5px; font-weight: 600; color: #2450D8; cursor: pointer; }
+#modalApproveReject .pd-view:hover { background: #F5F8FF; border-color: #2450D8; }
+
+/* note / reason */
+#modalApproveReject .pd-field { margin-top: 14px; }
+#modalApproveReject .pd-field label { display: block; font-size: 12.5px; font-weight: 600; color: #344054; margin-bottom: 5px; }
+#modalApproveReject .pd-optional { font-weight: 400; color: #98A2B3; }
+#modalApproveReject .pd-field textarea { width: 100%; resize: vertical; min-height: 64px; border: 1px solid #D0D5DD; border-radius: 8px; padding: 8px 10px; font-size: 13px; font-family: inherit; color: #101828; }
+#modalApproveReject .pd-field textarea:focus { outline: none; border-color: #2450D8; box-shadow: 0 0 0 3px rgba(36,80,216,.12); }
+#modalApproveReject .pd-field.is-invalid textarea { border-color: #F04438; box-shadow: 0 0 0 3px rgba(240,68,56,.12); }
+#modalApproveReject .pd-field-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 3px; font-size: 11.5px; }
+#modalApproveReject .pd-field-error { color: #B42318; }
+#modalApproveReject .pd-count { color: #98A2B3; margin-left: auto; }
+
+#modalApproveReject .pd-after { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; padding: 9px 12px; border-radius: 8px; background: #F5F8FF; color: #344054; font-size: 12px; line-height: 1.5; }
+#modalApproveReject .pd-after i { color: #2450D8; margin-top: 2px; }
+#modalApproveReject.is-reject .pd-after { background: #FEF3F2; }
+#modalApproveReject.is-reject .pd-after i { color: #D92D20; }
+
+#modalApproveReject .pd-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid #EEF1F5; }
+#modalApproveReject .pd-foot .btn + .btn { margin-left: 0; }
+#modalApproveReject .pd-link { margin-right: auto; background: none; border: none; padding: 0; font-size: 12.5px; font-weight: 600; color: #B42318; cursor: pointer; }
+#modalApproveReject .pd-link:hover { text-decoration: underline; }
+#modalApproveReject .pd-link.is-back { color: #475467; }
+#modalApproveReject .pd-link:empty { display: none; }
+#modalApproveReject #btn_okApproveReject.is-danger { background: #D92D20; border-color: #D92D20; }
+#modalApproveReject #btn_okApproveReject.is-danger:hover { background: #B42318; border-color: #B42318; }
+
+/* QMS markup (2026-12-10): count on the View button and the line under the document card */
+.pd-markup-count { display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 10px; background: #FEF0C7; color: #B54708; font-size: 11px; font-weight: 700; }
+.pd-markup-info { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: #FFFAEB; border: 1px solid #FEDF89; color: #93370D; font-size: 12.5px; line-height: 1.4; }
+.pd-markup-info .fa { margin-right: 4px; }

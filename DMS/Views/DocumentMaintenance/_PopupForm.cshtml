@@ -73,7 +73,7 @@ else
                             @* Management System (2026-11-19): QMS / K3L / ... - the ones the user may create in;
                                a revision shows (and keeps) the system of its document *@
                             @* one row (2026-11-19): System | Document Type | Date | Document No *@
-                            <div class="col-md-2 form-group">
+                            <div class="col-md-3 form-group">
                                 <label class="control-label" title="Management System">System <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditMgmtSystem"></select>
                             </div>
@@ -102,6 +102,8 @@ else
                                 <div id="addEditManualNoGroup" class="input-group hide">
                                     <span class="input-group-addon" id="addEditManualNoPrefix">-</span>
                                     <input class="form-control" id="addEditManualSeqNo" type="text" maxlength="3" placeholder="XXX" oninput="this.value=this.value.replace(/[^0-9]/g,'')" required />
+                                    @* text after the running number when the format puts it in the middle (P9, e.g. HMMI/PDM/____/2026) *@
+                                    <span class="input-group-addon hide" id="addEditManualNoSuffix"></span>
                                 </div>
                                 @*Updated By Arie - 2023-08-24*@
                                 <select class="form-control" id="addEditDocumentNo2" onchange="onChangeDocumentNo()" required></select>
@@ -128,11 +130,11 @@ else
                         <div class="adf-section-title"><span class="adf-section-num"></span> Classification</div>
 
                         <div class="row">
-                            <div class="col-md-2 form-group">
+                            <div class="col-md-3 form-group">
                                 <label class="control-label" title="Document Level">Level <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditDocumentLevel" onchange="onChangeDocumentLevel()" required></select>
                             </div>
-                            <div class="col-md-5 form-group">
+                            <div class="col-md-4 form-group">
                                 <label class="control-label">Document Code <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditDocumentCode" required></select>
                             </div>
@@ -212,6 +214,18 @@ else
                         </div>
                     </div>
 
+                    @* Checks (2026-11-27): the file check and the revision impact used to sit under the
+                       upload at the bottom of the right column; the empty space under Classification
+                       holds them now, so the form needs less scrolling. Shown only when either has content. *@
+                    <div class="adf-section adf-checks" id="adfSectionChecks">
+                        <div class="adf-section-title"><i class="fa fa-check-square-o adf-checks-icon"></i> Checks</div>
+                        <!-- Analisis dampak revisi (OCR tahap 2, 2026-11-06): dokumen lain yang
+                             menyebut nomor dokumen yang sedang direvisi. -->
+                        <div class="adf-insight" id="addEditImpactPanel" style="display:none;"></div>
+                        <!-- Cek isi file (OCR tahap 2, 2026-11-06) -->
+                        <div class="adf-filecheck" id="addEditFileCheck" style="display:none;"></div>
+                    </div>
+
                     </div>
                     <div class="adf-col">
 
@@ -222,28 +236,30 @@ else
                     <div class="adf-section" id="adfSectionOrg">
                         <div class="adf-section-title"><span class="adf-section-num"></span> Organization</div>
 
+                        @* Division / Department on a half each (2026-11-27): full names such as
+                           "ITD - Information & Technology Div." were cut off in a third. *@
                         <div class="row">
-                            <div class="col-md-4 form-group">
+                            <div class="col-md-6 form-group">
                                 <label class="control-label">Division <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditDivision" onchange="setDepartment(this.value)" required></select>
                             </div>
-                            <div class="col-md-4 form-group">
+                            <div class="col-md-6 form-group">
                                 <label class="control-label">Department <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditDepartment" onchange="setSection(this.value);" required></select>
-                            </div>
-                            <div class="col-md-4 form-group">
-                                <label class="control-label">Section <span id="mandatoryMarkSection" class="text-red">*</span></label>
-                                <select class="form-control" id="addEditSection" required></select>
                             </div>
                         </div>
 
                         <div class="row">
-                            @* aligned with Division / Department above *@
                             <div class="col-md-4 form-group">
+                                <label class="control-label">Section <span id="mandatoryMarkSection" class="text-red">*</span></label>
+                                <select class="form-control" id="addEditSection" required></select>
+                            </div>
+                            @* Company Code is short (HMMI - PT HMMI); the creator's full name needs the room *@
+                            <div class="col-md-3 form-group">
                                 <label class="control-label">Company Code <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditCompanyCode" required></select>
                             </div>
-                            <div class="col-md-4 form-group">
+                            <div class="col-md-5 form-group">
                                 <label class="control-label">Creator <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditDocumentCreator" required></select>
                             </div>
@@ -251,7 +267,8 @@ else
 
                         <!-- Pratinjau approval chain (2026-11-06): alur yang berlaku untuk
                              Level + Document Code + Creator terpilih, dihitung server dengan
-                             fungsi yang sama dengan pembuatan approval sebenarnya. -->
+                             fungsi yang sama dengan pembuatan approval sebenarnya. Stays under
+                             Organization: the empty left column is for the Checks notices. -->
                         <div class="adf-approval-preview" id="addEditApprovalPreview" style="display:none;"></div>
                     </div>
 
@@ -262,10 +279,6 @@ else
                     <div class="adf-section" id="adfSectionAttachment">
                         <div class="adf-section-title"><span class="adf-section-num"></span> Attachment &amp; Others</div>
 
-                        <!-- Analisis dampak revisi (OCR tahap 2, 2026-11-06): dokumen lain yang
-                             menyebut nomor dokumen yang sedang direvisi. -->
-                        <div class="adf-insight" id="addEditImpactPanel" style="display:none;"></div>
-
                         <div class="row">
                             <div class="col-md-6 form-group" id="fileNameContainer">
                                 <label class="control-label">Document Upload <span class="text-red">*</span></label>
@@ -275,8 +288,6 @@ else
                                     <div class="dz-hint">Allowed: XLSX, XLS (Max. 20 MB)</div>
                                 </div>
                                 <input type="file" id="addEditDocumentUpload" accept=".xlsx,.xls" style="position:absolute; width:1px; height:1px; opacity:0; overflow:hidden;" required>
-                                <!-- Cek isi file (OCR tahap 2, 2026-11-06) -->
-                                <div class="adf-filecheck" id="addEditFileCheck" style="display:none;"></div>
                             </div>
                             <div class="col-md-6">
                                 <div class="row">

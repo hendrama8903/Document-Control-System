@@ -26,6 +26,8 @@ namespace DMS.Controllers
             [StampLayoutService.Controlled] = "/images/03_CONTROLLED_COPY.png",
             [StampLayoutService.Uncontrolled] = "/images/04_UNCONTROLLED_COPY.png",
             [StampLayoutService.Obsolete] = "/images/01_OBSOLETE.png",
+            // sample QR code, written at start-up (DocumentQrService.EnsureSample)
+            [StampLayoutService.Qr] = DocumentQrService.SampleImage,
         };
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
@@ -43,7 +45,9 @@ namespace DMS.Controllers
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Contains(StampLayoutService.FunctionEdit);
             ViewData["Categories"] = StampLayoutService.Categories(db);
-            ViewData["StampImages"] = StampImages;
+            // QR stamp hidden while the document QR is switched off (DocumentQrService.Enabled)
+            ViewData["StampImages"] = DocumentQrService.Enabled ? StampImages
+                : StampImages.Where(x => x.Key != StampLayoutService.Qr).ToDictionary(x => x.Key, x => x.Value);
             return View();
         }
 
@@ -142,6 +146,7 @@ namespace DMS.Controllers
                 [StampLayoutService.Controlled] = "CONTROLLED COPY",
                 [StampLayoutService.Uncontrolled] = "UNCONTROLLED COPY",
                 [StampLayoutService.Obsolete] = "OBSOLETE",
+                [StampLayoutService.Qr] = "QR CODE",
             };
             var notes = new Dictionary<string, string>
             {
@@ -161,6 +166,7 @@ namespace DMS.Controllers
             {
                 foreach (string type in StampLayoutService.StampTypes)
                 {
+                    if (type == StampLayoutService.Qr && !DocumentQrService.Enabled) continue;
                     PdfPage page = document.AddPage();
                     page.Size = PdfSharp.PageSize.A4;
                     page.Orientation = orientation == StampLayoutService.Landscape

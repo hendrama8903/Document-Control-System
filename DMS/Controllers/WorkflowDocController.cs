@@ -44,6 +44,9 @@ namespace DMS.Controllers
             ViewData["Delete"] = HttpContext.Session.GetString("functionList").Contains("WORKFLOWDOC-DELETE");
 
             ViewData["Title"] = "Approval Workflow Setup";
+            // the management systems a workflow is set up for (2026-11-20)
+            ViewData["MgmtSystems"] = System.Text.Json.JsonSerializer.Serialize(
+                Services.MgmtSystemService.AllSystems(db).Select(s => new { code = s.Code, name = s.Name }));
 
             return View();
         }
@@ -95,7 +98,8 @@ namespace DMS.Controllers
                         .FirstOrDefault(m => m.DOCUMENT_ID == first.DOCUMENT_ID);
                     categoryText = category == null ? "#" + first.DOCUMENT_ID : category.DOCUMENT_CODE + " - " + category.DOCUMENT_NAME;
                 }
-                return Json(new { status = true, data = result, creatorText, categoryText });
+                string mgmtSystem = Services.MgmtSystemService.CategorySystem(db, first?.DOCUMENT_ID);
+                return Json(new { status = true, data = result, creatorText, categoryText, mgmtSystem });
             }
             catch (Exception ex)
             {
@@ -113,6 +117,17 @@ namespace DMS.Controllers
             if (!HasFunction(data[0].WORKFLOW_DOC_ID == null ? "WORKFLOWDOC-ADD" : "WORKFLOWDOC-EDIT"))
             {
                 return NotAuthorized();
+            }
+
+            // System first (2026-11-20): a level default serves QMS only, so another system's workflow
+            // belongs to one of its categories, and the category has to be of that system
+            if (data[0].WORKFLOW_DOC_ID == null)
+            {
+                string system = string.IsNullOrWhiteSpace(data[0].MGMT_SYSTEM) ? "QMS" : data[0].MGMT_SYSTEM.Trim();
+                if (data[0].DOCUMENT_ID == null && system != "QMS")
+                    return Json(new { status = false, message = system + " has no default workflow: choose the Document Category this workflow is for." });
+                if (data[0].DOCUMENT_ID != null && Services.MgmtSystemService.CategorySystem(db, data[0].DOCUMENT_ID) != system)
+                    return Json(new { status = false, message = "The Document Category does not belong to " + system + "." });
             }
 
             // Hapus alur lama + simpan ulang dalam SATU transaksi: dulu kalau simpan
@@ -207,6 +222,56 @@ namespace DMS.Controllers
             return list.Skip((number - 1) * size).Take(size).ToList();
         }
 
+        /// <summary>
+        /// The approval steps a guideline sets for a system and level (2026-11-20), to start a workflow
+        /// from: K3L SHE/ACU-SFH-01/005, ENV SHE/ACU-ENV-02/006 ("Min. X" taken as X). The first step
+        /// ("Dibuat") is the creator: a position of the workflow's creator level. Positions are looked
+        /// up by name in Position Master; a missing one is reported, not guessed.
+        /// </summary>
+        [HttpGet]
+        public JsonResult GetGuidelineSteps(string mgmtSystem, int level, int? creatorLevel)
+        {
+            if (HttpContext.Session.GetString("USERNAME") == null) return Json(new { status = false, message = "Session expired." });
+            var guide = new Dictionary<string, (string Creator, string[][] Steps)>
+            {
+                // { label, position, alternative }
+                ["K3L1"] = ("Division Head SHE", new[] { new[] { "Diperiksa Oleh", "Executive Officer", null }, new[] { "Disetujui Oleh", "Ketua P2K3", null } }),
+                ["K3L2"] = ("Sekretariat SMK3", new[] { new[] { "Diperiksa Oleh", "Dept. Head", "Sekretaris P2K3" }, new[] { "Disetujui Oleh", "Executive Officer", null } }),
+                ["K3L3"] = ("Staff SHE", new[] { new[] { "Diperiksa Oleh", "Section Head", null }, new[] { "Disetujui Oleh", "Dept. Head", "Sekretaris P2K3" } }),
+                ["K3L4"] = ("Staff SHE", new[] { new[] { "Diperiksa Oleh", "Section Head", null }, new[] { "Disetujui Oleh", "Dept. Head", "Sekretaris P2K3" } }),
+                ["ENV1"] = ("Division Head SHE", new[] { new[] { "Diperiksa Oleh", "Executive Officer", null }, new[] { "Disetujui Oleh", "Presiden Direktur", null } }),
+                ["ENV2"] = ("Section Head SHE", new[] { new[] { "Diperiksa Oleh", "Div. Head", null }, new[] { "Disetujui Oleh", "Executive Officer", null } }),
+                ["ENV3"] = ("Staff", new[] { new[] { "Diperiksa Oleh", "Section Head", null }, new[] { "Disetujui Oleh", "Dept. Head", null } }),
+                ["ENV4"] = ("Staff", new[] { new[] { "Diperiksa Oleh", "Section Head", null }, new[] { "Disetujui Oleh", "Dept. Head", null } }),
+            };
+            string key = (mgmtSystem ?? "").Trim().ToUpperInvariant() + level;
+            if (!guide.TryGetValue(key, out var g))
+                return Json(new { status = false, message = "No approval guideline is set up for " + mgmtSystem + " level " + level + "." });
+            if (creatorLevel == null)
+                return Json(new { status = false, message = "Choose the Creator Level first: the first step is the creator." });
+
+            var positions = positionMasterRepo.Search(new PositionMaster(), db, null, null);
+            PositionMaster ByName(string name) => name == null ? null
+                : positions.FirstOrDefault(p => string.Equals((p.POSITION_NAME ?? "").Trim(), name, StringComparison.OrdinalIgnoreCase));
+            PositionMaster creatorPosition = positions.Where(p => p.POSITION_LEVEL == creatorLevel).OrderBy(p => p.POSITION_ID).FirstOrDefault();
+            if (creatorPosition == null) return Json(new { status = false, message = "No position has creator level " + creatorLevel + "." });
+
+            var missing = g.Steps.SelectMany(s => new[] { s[1], s[2] }).Where(n => n != null && ByName(n) == null).Distinct().ToList();
+            if (missing.Count > 0)
+                return Json(new { status = false, message = "Position Master has no " + string.Join(", ", missing) + "." });
+
+            var steps = new List<object> { new { WORKFLOW_SEQ = 1, POSITION_ID = creatorPosition.POSITION_ID, POSITION_NAME = creatorPosition.POSITION_NAME,
+                IS_MANDATORY = true, LABEL = "Dibuat Oleh", ALT_POSITION_ID = (int?)null, ALT_POSITION_NAME = (string)null } };
+            int seq = 2;
+            foreach (var s in g.Steps)
+            {
+                var p = ByName(s[1]); var alt = ByName(s[2]);
+                steps.Add(new { WORKFLOW_SEQ = seq++, POSITION_ID = p.POSITION_ID, POSITION_NAME = p.POSITION_NAME, IS_MANDATORY = true,
+                    LABEL = s[0], ALT_POSITION_ID = alt?.POSITION_ID, ALT_POSITION_NAME = alt?.POSITION_NAME });
+            }
+            return Json(new { status = true, creator = g.Creator, steps });
+        }
+
         string CreatorLevelText(int level)
         {
             var names = positionMasterRepo.Search(new PositionMaster(), db, null, null)
@@ -216,7 +281,7 @@ namespace DMS.Controllers
         }
 
         /// <summary>Dropdown "Document Category" (opsional) - kategori di Document Level terpilih.</summary>
-        public JsonResult GetDocumentCategories(string q, string param, string pageLimit, string page)
+        public JsonResult GetDocumentCategories(string q, string param, string pageLimit, string page, string mgmtSystem = null)
         {
             try
             {
@@ -227,10 +292,12 @@ namespace DMS.Controllers
                 // a code may repeat across management systems (P3, 2026-11-20): non-QMS ones show their system
                 var categorySystems = Services.MgmtSystemService.CategorySystems(db);
                 string SystemOf(DocumentMaster m) => m.DOCUMENT_ID != null && categorySystems.TryGetValue(m.DOCUMENT_ID.Value, out var s) ? s : "QMS";
-                var list = DocumentMasterRepo.Instance.Search(new DocumentMaster { LEVEL = level }, db, null, null)
+                var list = DocumentMasterRepo.Instance.Search(new DocumentMaster { LEVEL = level, MGMT_SYSTEM = string.IsNullOrWhiteSpace(mgmtSystem) ? null : mgmtSystem.Trim() }, db, null, null)
                     .Where(m => m.LEVEL == level)
                     .OrderBy(m => SystemOf(m) == "QMS" ? "" : SystemOf(m)).ThenBy(m => m.DOCUMENT_CODE)
-                    .Select(m => new Select2 { id = m.DOCUMENT_ID.ToString(), text = Services.MgmtSystemService.CategoryLabel(SystemOf(m), m.DOCUMENT_CODE + " - " + m.DOCUMENT_NAME) })
+                    .Select(m => new Select2 { id = m.DOCUMENT_ID.ToString(), text = string.IsNullOrWhiteSpace(mgmtSystem)
+                        ? Services.MgmtSystemService.CategoryLabel(SystemOf(m), m.DOCUMENT_CODE + " - " + m.DOCUMENT_NAME)
+                        : m.DOCUMENT_CODE + " - " + m.DOCUMENT_NAME })
                     .Where(s => string.IsNullOrWhiteSpace(q) || s.text.Contains(q, StringComparison.OrdinalIgnoreCase))
                     .ToList();
                 return Json(new { status = true, items = Page(list, pageLimit, page) });

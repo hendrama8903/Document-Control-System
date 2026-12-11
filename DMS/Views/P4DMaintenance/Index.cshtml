@@ -64,10 +64,9 @@
 </section>
 @Html.Partial("_PopupForm")
 @Html.Partial("_ApproveRejectPopupForm")
-@Html.Partial("_DocumentHistoryPopup")
+@Html.Partial("~/Views/DocumentMaintenance/_DocumentHistoryPopup.cshtml")
 @Html.Partial("_DistributionPopupForm")
-@Html.Partial("_DistributionAddEditPopupForm")
-@Html.Partial("_DocumentLogPopup")
+@Html.Partial("~/Views/Shared/_DocumentLogPopup.cshtml")
 @Html.Partial("_AcceptanceDetailPopup")
 @if ((bool)ViewData["StampLayout"])
 {

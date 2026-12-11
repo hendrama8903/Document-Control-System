@@ -82,7 +82,17 @@ namespace DMS.Controllers
                 }
             }
 
-            return Json(new { status = true, method, profileImage });
+            // Who is signing, for the preview of the signature box in the dialog (2026-11-26):
+            // the name printed there (Name on Documents, else Full Name) and the position.
+            string username = GetLoginUsername();
+            Models.DB.User me = Models.Repo.UserRepo.Instance.GetByKey(new Models.DB.User { USERNAME = username }, db);
+            var signer = new
+            {
+                name = UserDocumentName.Of(db, me) ?? username,
+                position = me?.POSITION_NAME,
+            };
+
+            return Json(new { status = true, method, profileImage, signer });
         }
     }
 }

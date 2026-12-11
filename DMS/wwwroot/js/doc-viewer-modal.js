@@ -14,6 +14,7 @@
             '      <div class="dms-dv-heading">' +
             '        <div class="dms-dv-title"></div>' +
             '        <div class="dms-dv-sub"></div>' +
+            '        <div class="dms-dv-meta"></div>' +
             '      </div>' +
             '      <span class="dms-dv-badge"></span>' +
             '      <button type="button" class="dms-dv-btn dms-dv-close" title="Close (Esc)"><i class="fa fa-times"></i></button>' +
@@ -38,7 +39,25 @@
         // Esc pressed while the focus is inside the viewer frame
         window.addEventListener("message", function (e) {
             if (e.origin === window.location.origin && e.data && e.data.type === "dms-docviewer-close") close();
+            // status, copy, date, owner and system sent by the viewer (2026-11-26)
+            if (e.origin === window.location.origin && e.data && e.data.type === "dms-docviewer-info" && isOpen()) showInfo(e.data.info);
         });
+    }
+
+    // the second header line: status and copy as badges, then date · department · system
+    var STATUS_CLASS = { "0": "wait", "1": "ok", "5": "ok", "6": "wait", "2": "bad", "3": "bad", "4": "old" };
+    function showInfo(info) {
+        var $m = $overlay.find(".dms-dv-meta").empty();
+        if (!info) { $m.hide(); return; }
+        if (info.status) $("<span class='dms-dv-chip'>").addClass("is-" + (STATUS_CLASS[info.statusCode] || "info")).text(info.status).appendTo($m);
+        if (info.copy && info.copy !== info.status) $("<span class='dms-dv-chip is-copy'>").text(info.copy).appendTo($m);
+        var facts = [info.date ? "Dated " + info.date : null, info.department, info.system].filter(Boolean);
+        if (facts.length) $("<span class='dms-dv-facts'>").text(facts.join("  ·  ")).appendTo($m);
+        // a name and revision the caller did not know (a menu without them in its row)
+        if (info.name && !$overlay.find(".dms-dv-sub").text()) {
+            $overlay.find(".dms-dv-sub").text([info.name, info.revision != null ? "Rev. " + info.revision : null].filter(Boolean).join("  ·  ")).show();
+        }
+        $m.toggle($m.children().length > 0);
     }
 
     function isOpen() { return $overlay && $overlay.hasClass("open"); }
@@ -47,6 +66,7 @@
         if (!isOpen()) return;
         $overlay.removeClass("open");
         $("body").removeClass("dms-dv-lock");
+        $(document).trigger("dms:docviewer-closed");
         // stop the preview (and free its memory) once the closing fade is over
         setTimeout(function () { if (!isOpen()) $overlay.find(".dms-dv-frame").attr("src", "about:blank"); }, 220);
     }
@@ -57,6 +77,7 @@
         $overlay.find(".dms-dv-title").text(opts.title || "Document");
         $overlay.find(".dms-dv-sub").text(opts.subtitle || "").toggle(!!opts.subtitle);
         $overlay.find(".dms-dv-badge").text(opts.badge || "").toggle(!!opts.badge);
+        $overlay.find(".dms-dv-meta").empty().hide();
         $overlay.find(".dms-dv-loading").show();
         $overlay.find(".dms-dv-frame").attr("src", url);
         $("body").addClass("dms-dv-lock");

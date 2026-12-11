@@ -1,48 +1,62 @@
-﻿            <!-- RECOMMIT DINA -->
+﻿@*
+    Receive / Accept / Reject of a registration (redesign 2026-11-26). One dialog, three modes
+    (p4d-maintenance.js pdOpenProcess): where the registration is in the flow, the document to
+    check the hardcopy against, an optional receive note / a required reject reason.
+*@
+<link rel="stylesheet" href="~/css/views/P4DMaintenance/_ApproveRejectPopupForm.css" asp-append-version="true" />
 
-
-<div class="modal fade" id="modalApproveReject" tabindex="-1" role="dialog" aria-labelledby="basicModal" aria-hidden="true" data-backdrop="static" data-keyboard="false">
-    <div class="modal-dialog modal-md">
-        <div class="modal-content" style="width:85%">
-            <!-- Modal Header -->
-            <div class="modal-header">
-                <button type="button" class="close" data-dismiss="modal"><span aria-hidden="true">&times;</span><span class="sr-only">Close</span></button>
-                <h4 class="modal-title" id="modalApproveReject-title"></h4>
+<div class="modal fade" id="modalApproveReject" tabindex="-1" role="dialog" aria-labelledby="modalApproveReject-title" aria-hidden="true" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="pd-head">
+                <div class="pd-head-icon" id="pdHeadIcon"><i class="fa fa-inbox"></i></div>
+                <div class="pd-head-text">
+                    <div class="pd-title" id="modalApproveReject-title">Receive Hardcopy</div>
+                    <div class="pd-sub" id="pdSub"></div>
+                </div>
+                <button type="button" class="pd-close" data-dismiss="modal" aria-label="Close"><i class="fa fa-times"></i></button>
             </div>
 
-            <!-- Modal Body -->
-            <div class="modal-body">
-                <div class="row">
-                    <div class="col-xs-3 col-sm-2 form-horizontal" style="margin-top:15px; margin-left:15px;">
-                        <img src="~/images/q.png" style="width:56px; height:56px;" />
+            <div class="modal-body pd-body">
+                <ol class="pd-steps" id="pdSteps">
+                    <li data-step="0"><span class="pd-dot"></span><span class="pd-step-label">Registered</span></li>
+                    <li data-step="1"><span class="pd-dot"></span><span class="pd-step-label">Receive</span></li>
+                    <li data-step="2"><span class="pd-dot"></span><span class="pd-step-label">Accept</span></li>
+                    <li data-step="3"><span class="pd-dot"></span><span class="pd-step-label">Distribute</span></li>
+                </ol>
+
+                <div class="pd-card">
+                    <div class="pd-card-head">
+                        <div class="pd-card-id">
+                            <span class="pd-code" id="pdCode"></span>
+                            <span class="pd-rev" id="pdRev"></span>
+                        </div>
+                        <div class="pd-name" id="pdName"></div>
                     </div>
-                    <div class="col-lg-8 form-horizontal">
-                        <div class="row">
-                            <div class="col-sm-12">
-                                @*<label>Are you sure want to <label id="labelOperation"></label> Document No <label id="labelDocumentNo"></label>?</label>*@
-                                <h6 id="labelConfirmation" style="align-content:center"></h6>
-                            </div>
-                        </div>
-                        <div class="row" id="divRemarks">
-                            <div class="col-lg-12">
-                                <div class="form-group">
-                                    <div class="col-sm-8">
-                                        <textarea id="addEditRemarks" rows="4" cols="50" oninput="removeWhiteSpace(this)" maxlength="200"></textarea>
-                                        @*<input class="form-control" id="addEditRemarks" type="text" oninput="removeWhiteSpace(this)" maxlength="255" />*@
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
+                    <dl class="pd-facts" id="pdFacts"></dl>
+                    <div class="pd-card-foot" id="pdViewWrap">
+                        <button type="button" class="pd-view" id="pdView"><i class="fa fa-eye"></i> View document</button>
+                    </div>
+                    @* QMS markup (2026-12-10): how many marks go with a rejection *@
+                    <div class="pd-markup-info" id="pdMarkupInfo" style="display:none;"></div>
+                </div>
+
+                <div class="pd-field" id="divRemarks">
+                    <label for="addEditRemarks" id="pdRemarksLabel">Note <span class="pd-optional">(optional)</span></label>
+                    <textarea id="addEditRemarks" rows="3" maxlength="200"></textarea>
+                    <div class="pd-field-foot">
+                        <span class="pd-field-error" id="pdRemarksError"></span>
+                        <span class="pd-count" id="pdRemarksCount">0 / 200</span>
                     </div>
                 </div>
+
+                <div class="pd-after" id="pdAfter"><i class="fa fa-info-circle"></i><span id="labelConfirmation"></span></div>
             </div>
 
-            <!-- Modal Footer -->
-            <div class="modal-footer">
-                <div class="col-xs-12 text-right">
-                    <button type="button" class="btn dp-btn dp-btn-outline" id="btn_cancel" data-dismiss="modal">Cancel</button>
-                    <button type="button" class="btn dp-btn dp-btn-primary" id="btn_okApproveReject">OK</button>
-                </div>
+            <div class="modal-footer pd-foot">
+                <button type="button" class="pd-link" id="pdSwitch"></button>
+                <button type="button" class="btn dp-btn dp-btn-outline" data-dismiss="modal">Cancel</button>
+                <button type="button" class="btn dp-btn dp-btn-primary" id="btn_okApproveReject"><i class="fa fa-check"></i> <span id="pdOkText">Receive</span></button>
             </div>
         </div>
     </div>

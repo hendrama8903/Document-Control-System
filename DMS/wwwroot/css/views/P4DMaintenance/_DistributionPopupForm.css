@@ -1,0 +1,68 @@
+/* P4D Distribute Copies (2026-11-26): a simple table - department, division, sent mark */
+#modalDistribution .modal-dialog { width: 680px; max-width: 94vw; }
+#modalDistribution .modal-content { border: none; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; height: 86vh; max-height: 760px; font-family: 'Inter', sans-serif; }
+
+#modalDistribution .ds-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 16px 20px; background: linear-gradient(135deg, #2450D8, #1C3FA6); color: #fff; }
+#modalDistribution .ds-head-icon { flex: none; width: 38px; height: 38px; border-radius: 9px; background: rgba(255,255,255,.18); display: flex; align-items: center; justify-content: center; font-size: 16px; }
+#modalDistribution .ds-head-text { min-width: 0; flex: 1; }
+#modalDistribution .ds-title { font-size: 15.5px; font-weight: 700; }
+#modalDistribution .ds-sub { font-size: 12px; color: rgba(255,255,255,.9); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#modalDistribution .ds-sub-code { font-weight: 600; }
+#modalDistribution .ds-sub-rev:not(:empty) { margin-left: 6px; padding: 0 7px; border-radius: 999px; background: rgba(255,255,255,.2); font-size: 11px; font-weight: 600; }
+#modalDistribution .ds-sub-name:not(:empty)::before { content: "—"; margin: 0 6px; opacity: .7; }
+#modalDistribution .ds-close { background: none; border: none; color: rgba(255,255,255,.9); font-size: 18px; padding: 6px; cursor: pointer; }
+#modalDistribution .ds-close:hover { color: #fff; }
+
+/* the body does not scroll: only the table does, so the toolbar and the buttons stay in view */
+#modalDistribution .ds-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 14px 20px; }
+
+#modalDistribution .ds-tools { flex: none; display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+#modalDistribution .ds-view { display: inline-flex; background: #F2F4F7; border-radius: 8px; padding: 3px; }
+#modalDistribution .ds-view button { border: none; background: none; padding: 4px 12px; border-radius: 6px; font-size: 12.5px; font-weight: 600; color: #667085; cursor: pointer; }
+#modalDistribution .ds-view button.active { background: #fff; color: #1C3FA6; box-shadow: 0 1px 2px rgba(16,24,40,.1); }
+#modalDistribution #dsSelCount:not(:empty) { margin-left: 3px; padding: 0 6px; border-radius: 999px; background: #EAF1FD; color: #1C3FA6; font-size: 11px; }
+#modalDistribution .ds-search { position: relative; flex: 1; min-width: 160px; }
+#modalDistribution .ds-search i { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: #98A2B3; font-size: 13px; }
+#modalDistribution .ds-search input { width: 100%; height: 34px; border: 1px solid #D0D5DD; border-radius: 8px; padding: 0 10px 0 32px; font-size: 13px; }
+#modalDistribution .ds-search input:focus { outline: none; border-color: #2450D8; box-shadow: 0 0 0 3px rgba(36,80,216,.12); }
+#modalDistribution .ds-tool { height: 34px; border: 1px solid #D0D5DD; background: #fff; border-radius: 8px; padding: 0 11px; font-size: 12.5px; font-weight: 600; color: #344054; cursor: pointer; white-space: nowrap; }
+#modalDistribution .ds-tool:hover { border-color: #2450D8; color: #1C3FA6; background: #F5F8FF; }
+
+#modalDistribution .ds-empty { flex: none; display: flex; gap: 8px; align-items: center; padding: 8px 12px; margin-bottom: 10px; border-radius: 8px; background: #F5F8FF; color: #344054; font-size: 12.5px; }
+#modalDistribution .ds-empty i { color: #2450D8; }
+
+/* the table */
+#modalDistribution .ds-table-wrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; border: 1px solid #E4E7EC; border-radius: 10px; }
+#modalDistribution .ds-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+#modalDistribution .ds-table thead th { position: sticky; top: 0; z-index: 1; background: #F9FAFB; border-bottom: 1px solid #E4E7EC; padding: 8px 12px; text-align: left; font-size: 11.5px; font-weight: 600; color: #667085; text-transform: uppercase; letter-spacing: .3px; }
+#modalDistribution .ds-table td { padding: 7px 12px; border-bottom: 1px solid #F2F4F7; color: #344054; vertical-align: middle; }
+#modalDistribution .ds-table tbody tr:last-child td { border-bottom: none; }
+#modalDistribution .ds-table tbody tr { cursor: pointer; }
+#modalDistribution .ds-table tbody tr:hover td { background: #FAFBFF; }
+#modalDistribution .ds-table tbody tr.is-on td { background: #F5F8FF; }
+#modalDistribution .ds-table tbody tr.is-sent { cursor: default; }
+#modalDistribution .ds-table tbody tr.is-sent td { background: none; }
+#modalDistribution .ds-table tbody tr.is-sent:hover td { background: none; }
+#modalDistribution .ds-col-check { width: 40px; text-align: center !important; }
+#modalDistribution .ds-table td.ds-col-check { text-align: center; }
+#modalDistribution .ds-col-sent { width: 90px; text-align: center !important; }
+#modalDistribution .ds-table td.ds-col-sent { text-align: center; }
+#modalDistribution .ds-dept-code { font-weight: 700; color: #101828; margin-right: 6px; }
+#modalDistribution .ds-div-cell { color: #667085; }
+#modalDistribution .ds-sent { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: #067647; }
+#modalDistribution input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: #2450D8; cursor: pointer; vertical-align: middle; }
+#modalDistribution input[type=checkbox]:disabled { cursor: not-allowed; opacity: .55; }
+
+#modalDistribution .ds-nomatch, #modalDistribution .ds-loading { padding: 22px 0; text-align: center; color: #98A2B3; font-size: 13px; }
+
+#modalDistribution .ds-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid #EEF1F5; }
+#modalDistribution .ds-foot .btn + .btn { margin-left: 0; }
+#modalDistribution .ds-summary { margin-right: auto; font-size: 12.5px; color: #475467; }
+#modalDistribution .ds-summary b { color: #101828; }
+#modalDistribution .ds-summary .ds-pending { color: #B54708; font-weight: 600; }
+
+@media (max-width: 560px) {
+  #modalDistribution .ds-foot { flex-wrap: wrap; }
+  #modalDistribution .ds-summary { width: 100%; }
+  #modalDistribution .ds-table th:nth-child(3), #modalDistribution .ds-table td:nth-child(3) { display: none; }
+}

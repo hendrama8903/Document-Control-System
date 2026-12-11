@@ -7,6 +7,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Document Control System | Login</title>
+<link rel="icon" href="~/favicon.ico" asp-append-version="true">
 <link href="~/css/fonts.css" rel="stylesheet" asp-append-version="true">
 <link rel="stylesheet" href="~/css/views/Auth/Login.css" asp-append-version="true" />
 </head>
@@ -18,38 +19,58 @@
 
   <div class="content-row">
     <div class="login-col">
+      @* Login UX (2026-11-26): one logo (the header), the error inside the card next to the fields,
+         Caps Lock warning, a keyboard-usable show-password button, help for a forgotten password. *@
       <div class="card">
-        <div class="brand-icon"><span><img src="~/images/logo.png" alt="DCS icon"></span></div>
+        <h2>Sign in to DCS</h2>
 
-        <h2>Welcome Back!</h2>
-        <p class="sub">Sign in to access your account</p>
+        @* the slot keeps its height without an error, so the form does not move when one appears *@
+        <div class="login-error-slot">
+        <div class="login-error" id="loginError" role="alert" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v5M12 16h.01"/></svg>
+          <span id="loginErrorText"></span>
+        </div>
+        </div>
 
-        <form id="loginForm">
+        <form id="loginForm" novalidate>
           <div class="field">
             <label for="username">Username</label>
             <div class="input-group">
-              <svg class="leading" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
-              <input type="text" id="username" name="username" placeholder="Enter your username" autocomplete="username" required>
+              <svg class="leading" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
+              <input type="text" id="username" name="username" placeholder="Enter your username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
             </div>
           </div>
 
           <div class="field">
             <label for="password">Password</label>
             <div class="input-group">
-              <svg class="leading" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              <svg class="leading" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
               <input type="password" id="password" name="password" placeholder="Enter your password" autocomplete="current-password" required>
-              <svg class="trailing" id="togglePw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+              <button type="button" class="pw-toggle" id="togglePw" aria-label="Show password" aria-pressed="false" title="Show password">
+                <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a18.5 18.5 0 0 1-2.16 3.19M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>
+              </button>
+            </div>
+            <div class="caps-warning" id="capsWarning" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 9h-5v8H9v-8H4z"/></svg>
+              Caps Lock is on
             </div>
           </div>
 
-          <button type="submit" class="btn-login" id="btn_login" data-loading-text="Signing in...">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          <button type="submit" class="btn-login" id="btn_login">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
             Sign In
           </button>
         </form>
+
+        <p class="help">Forgot your password or locked out? Contact the DMS administrator.</p>
       </div>
     </div>
   </div>
+
+  <footer class="login-footer">
+    Document Control System &middot; build @System.IO.File.GetLastWriteTime(typeof(DMS.Startup).Assembly.Location).ToString("yyyy.MM.dd")
+  </footer>
 </div>
 
 <script src="~/lib/jquery/dist/jquery.min.js" asp-append-version="true"></script>
@@ -58,34 +79,64 @@
 <script src="~/js/site.js" asp-append-version="true"></script>
 
 <script>
-  document.getElementById('togglePw').addEventListener('click', function(){
-    const pw = document.getElementById('password');
-    pw.type = pw.type === 'password' ? 'text' : 'password';
+  // Login UX (2026-11-26): focus, Caps Lock warning, show/hide password, error inside the card.
+  var $user = $('#username'), $pw = $('#password');
+
+  // focus the first empty field (the browser may have filled the username)
+  window.addEventListener('load', function () { ($user.val() ? $pw : $user).trigger('focus'); });
+
+  // show / hide the password: a real button (keyboard, screen reader), the icon follows the state
+  $('#togglePw').on('click', function () {
+    var show = $pw.attr('type') === 'password';
+    $pw.attr('type', show ? 'text' : 'password');
+    $(this).toggleClass('is-shown', show).attr({ 'aria-pressed': show, 'aria-label': show ? 'Hide password' : 'Show password', title: show ? 'Hide password' : 'Show password' });
+    $pw.trigger('focus');
   });
+
+  // Caps Lock: the most common cause of a wrong password
+  $pw.on('keydown keyup', function (e) {
+    if (e.originalEvent && e.originalEvent.getModifierState) $('#capsWarning').prop('hidden', !e.originalEvent.getModifierState('CapsLock'));
+  }).on('blur', function () { $('#capsWarning').prop('hidden', true); });
+
+  // the error sits in the card, next to the fields; the field it is about is marked
+  function showLoginError(message, field) {
+    $('#loginErrorText').text(message || 'Sign in failed. Please try again.');
+    $('#loginError').prop('hidden', false);
+    $('.input-group').removeClass('is-invalid');
+    if (field) {
+      field.closest('.input-group').addClass('is-invalid');
+      field.trigger('focus').trigger('select');
+    }
+  }
+  function clearLoginError() {
+    $('#loginError').prop('hidden', true);
+    $('.input-group').removeClass('is-invalid');
+  }
+  $user.add($pw).on('input', function () { $(this).closest('.input-group').removeClass('is-invalid'); });
 
   document.getElementById('loginForm').addEventListener('submit', function (e) {
     e.preventDefault();
     if ($("#btn_login").prop("disabled")) return; // cegah klik/Enter ganda selama proses
+    if (!$.trim($user.val())) { showLoginError('Enter your username.', $user); return; }
+    if (!$pw.val()) { showLoginError('Enter your password.', $pw); return; }
     Validate();
   });
 
-  // Tombol login nonaktif + spinner selama proses. Dulu memakai $.fn.button("loading")
-  // milik Bootstrap 3 yang tidak ada di Bootstrap versi ini, jadi tombol tidak pernah
-  // berubah dan bisa diklik berkali-kali.
+  // Tombol login nonaktif + spinner selama proses.
   var gLoginButtonHtml = $("#btn_login").html();
   function setLoginLoading(loading) {
     var $btn = $("#btn_login");
     $btn.prop("disabled", loading).toggleClass("is-loading", loading).attr("aria-busy", loading);
-    $("#username, #password").prop("disabled", loading);
+    $user.add($pw).prop("disabled", loading);
     $btn.html(loading ? '<span class="spinner" aria-hidden="true"></span> Signing in...' : gLoginButtonHtml);
   }
 
   function Validate() {
     // Nilai dibaca sebelum input dinonaktifkan
-    var username = $('#username').val();
-    var password = $('#password').val();
+    var username = $user.val();
+    var password = $pw.val();
+    clearLoginError();
     setLoginLoading(true);
-    $('.bootstrap-growl').remove();
 
     $.ajax({
       type: "POST",
@@ -97,31 +148,19 @@
       },
       error: function (result) {
         setLoginLoading(false);
-
-        if (result.responseText) {
-          $.bootstrapGrowl(result.responseText, {
-            type: 'danger',
-            allow_dismiss: true,
-            align: 'right',
-            delay: 10000
-          });
-        }
+        showLoginError(result && result.responseText ? 'Unexpected server error. Contact IT.'
+          : 'Cannot reach the server. Try again.', null);
       },
       success: function (result) {
         if (result.status == true) {
-          var redirectUrl = result.data != null ? result.data : '@Url.Action("Index", "Home")';
-          $.bootstrapGrowl('Login successful, redirecting...', {
-            type: 'success',
-            allow_dismiss: false,
-            align: 'right',
-            delay: 1200
-          });
-          setTimeout(function () {
-            window.location.href = redirectUrl; // tombol tetap loading sampai halaman berpindah
-          }, 600);
+          // the spinner stays until the next page opens
+          window.location.href = result.data != null ? result.data : '@Url.Action("Index", "Home")';
         } else {
           setLoginLoading(false);
-          showErrorMesgGrowl(result.message);
+          var msg = result.message || '';
+          // the server names the field: "Invalid Username!" / "Invalid Password!" (or an AD message)
+          var field = /username/i.test(msg) ? $user : $pw;
+          showLoginError(/password/i.test(msg) ? 'The password is not correct.' : /username/i.test(msg) ? 'This username is not registered.' : msg, field);
         }
       }
     });

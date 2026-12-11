@@ -199,8 +199,10 @@ namespace DMS.Controllers
                 return;
             }
 
+            // not scoped to the login user: an administrator of another department would find
+            // nothing and the new approver would never be told
             DocumentMaintenance documentMaintenance = documentMaintenanceRepo.Search(
-                new DocumentMaintenance { DOCUMENT_TRANSACTION_ID = approvalHeader.TRANSACTION_ID }, GetLoginUsername(), db, 1, 1).FirstOrDefault();
+                new DocumentMaintenance { DOCUMENT_TRANSACTION_ID = approvalHeader.TRANSACTION_ID }, null, db, 1, 1).FirstOrDefault();
 
             //Approval bukan dari modul Document Maintenance (mis. P4D) - lewati notifikasi dengan aman
             if (documentMaintenance == null)
@@ -208,7 +210,7 @@ namespace DMS.Controllers
                 return;
             }
 
-            User user = UserRepo.Instance.GetByKey(new User { USERNAME = newApprover }, db);
+            User user = Services.NotificationRecipientService.ForUsernames(db, newApprover).FirstOrDefault();
             if (user == null)
             {
                 return;
@@ -246,7 +248,7 @@ namespace DMS.Controllers
             string buttonLink = $"{this.Request.Scheme}://{this.Request.Host}{this.Request.PathBase}" + emailTemplate.Where(x => x.SYSTEM_CODE == "BUTTON_LINK").First().SYSTEM_VALUE
                 .Replace("{DOCUMENT_CODE}", documentMaintenance.DOCUMENT_CODE);
 
-            if (NotificationSettingRepo.Instance.IsEmailEnabled("DOCUMENT_APPROVAL_REQUEST", db))
+            if (user.CAN_EMAIL && NotificationSettingRepo.Instance.IsEmailEnabled("DOCUMENT_APPROVAL_REQUEST", db))
                 backgroundJobClient.Enqueue(() => EmailService.SendEmailAsync(toAddresses, subject, title, body, buttonLink));
 
             IList<MSystem> notificationTemplate = mSystemRepo.Search(new MSystem { SYSTEM_TYPE = "DOCUMENT_APPROVAL_REQUEST_NOTIFICATION" }, db, null, null);

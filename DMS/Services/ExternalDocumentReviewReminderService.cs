@@ -44,8 +44,9 @@ namespace DMS.Services
                 return;
             }
 
-            IList<User> allUsers = userRepo.Search(new User(), db, null, null);
-            List<User> documentControlUsers = allUsers.Where(x => x.DOCUMENT_CONTROL_ACCESS == "1").ToList();
+            // external documents have no management system, so every Document Control user is told
+            List<User> documentControlUsers = NotificationRecipientService.WithEmailSetting(db,
+                userRepo.Search(new User(), db, null, null).Where(x => x.DOCUMENT_CONTROL_ACCESS == "1").ToList());
 
             IList<MSystem> emailTemplate = mSystemRepo.Search(new MSystem { SYSTEM_TYPE = "EXTERNAL_DOC_REVIEW_REMINDER_EMAIL_TEMPLATE" }, db, null, null);
             IList<MSystem> notificationTemplate = mSystemRepo.Search(new MSystem { SYSTEM_TYPE = "EXTERNAL_DOC_REVIEW_REMINDER_NOTIFICATION" }, db, null, null);
@@ -59,13 +60,7 @@ namespace DMS.Services
                     ? document.NEXT_REVIEW_DATE.Value.ToString("dddd, d MMMM yyyy", cultureInfo)
                     : "-";
 
-                List<User> recipients = new List<User>();
-
-                User creator = allUsers.FirstOrDefault(x => x.USERNAME == document.CREATED_BY);
-                if (creator != null)
-                {
-                    recipients.Add(creator);
-                }
+                List<User> recipients = NotificationRecipientService.ForUsernames(db, document.CREATED_BY);
 
                 foreach (User docControlUser in documentControlUsers)
                 {
@@ -87,7 +82,7 @@ namespace DMS.Services
 
                 foreach (User recipient in recipients)
                 {
-                    if (emailEnabled && !string.IsNullOrEmpty(recipient.EMAIL))
+                    if (emailEnabled && recipient.CAN_EMAIL)
                     {
                         string body = emailTemplate.Where(x => x.SYSTEM_CODE == "BODY").First().SYSTEM_VALUE
                             .Replace("{FULL_NAME}", recipient.FULL_NAME)

@@ -300,7 +300,11 @@ namespace DMS.Controllers
                 case "MERGE":
                     if (!everyPaired) return "Every row of a merger needs an old and a new code.";
                     if (maps.Select(m => m.NewCode).Distinct().Count() != 1) return "A merger goes into exactly one new " + unit + ".";
-                    return olds >= 2 ? null : "A merger has at least two old codes.";
+                    // One old code is enough when it joins a unit that continues (APP into INF, 2026-11-27).
+                    // The continuing unit itself is not an old code: Deactivate would switch it off.
+                    if (maps.Any(m => m.OldCode == m.NewCode && m.OldParent == m.NewParent))
+                        return "Leave out the " + unit + " that continues: list only the old codes that join it.";
+                    return olds >= 1 ? null : "A merger has at least one old code.";
                 case "SPLIT":
                     if (!everyPaired) return "Every row of a split needs an old and a new code.";
                     if (maps.Select(m => m.OldCode).Distinct().Count() != 1) return "A split starts from exactly one old " + unit + ".";

@@ -1,0 +1,9 @@
+-- P4D Receive dialog (2026-11-26): who received the hardcopy, when, and an optional note
+-- ("received from ..., 2 binders"). REMARKS stays the reject reason. Un-Receive clears them.
+IF COL_LENGTH('dbo.TB_R_CTRL_DOCUMENT', 'RECEIVE_NOTE') IS NULL
+    ALTER TABLE dbo.TB_R_CTRL_DOCUMENT ADD RECEIVE_NOTE VARCHAR(200) NULL;
+IF COL_LENGTH('dbo.TB_R_CTRL_DOCUMENT', 'RECEIVED_BY') IS NULL
+    ALTER TABLE dbo.TB_R_CTRL_DOCUMENT ADD RECEIVED_BY VARCHAR(50) NULL;
+IF COL_LENGTH('dbo.TB_R_CTRL_DOCUMENT', 'RECEIVED_DT') IS NULL
+    ALTER TABLE dbo.TB_R_CTRL_DOCUMENT ADD RECEIVED_DT DATETIME NULL;
+GO

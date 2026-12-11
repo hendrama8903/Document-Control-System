@@ -84,7 +84,15 @@
                         </div>
                     </div>
 
-                    <div class="up-section">
+                    <div class="up-section" id="upPasswordSection">
+                        @if (ViewData["MustChangePassword"] as bool? == true)
+                        {
+                            @* First login with a temporary password (2026-11-26) *@
+                            <div class="up-must-change">
+                                <i class="fa fa-key"></i>
+                                <div><b>Set your own password to continue.</b> Your account was created with a temporary password. Enter it as Current Password, then choose a new one (at least 8 characters, letters and numbers).</div>
+                            </div>
+                        }
                         <div class="up-section-header">
                             <div class="up-section-title"><i class="fa fa-lock"></i> Change Password</div>
                             <span class="up-section-sub">Leave these blank if you don't want to change your password.</span>

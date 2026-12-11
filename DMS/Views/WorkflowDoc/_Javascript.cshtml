@@ -3,10 +3,12 @@
         canEdit: @(((bool)ViewData["Edit"]) ? "true" : "false"),
         canDelete: @(((bool)ViewData["Delete"]) ? "true" : "false"),
         canAdd: @(((bool)ViewData["Add"]) ? "true" : "false"),
+        mgmtSystems: @Html.Raw(ViewData["MgmtSystems"] ?? "[]"),
         urls: {
             search: "@Url.Action("Search", "WorkflowDoc")",
             getImpact: "@Url.Action("GetImpact", "WorkflowDoc")",
             getDocumentCategories: "@Url.Action("GetDocumentCategories", "WorkflowDoc")",
+            getGuidelineSteps: "@Url.Action("GetGuidelineSteps", "WorkflowDoc")",
             systemValues: "@Url.Action("GetSystemCodeSystemValue", "MSystem")",
             getCreatorLevels: "@Url.Action("GetCreatorLevels", "WorkflowDoc")",
             getPositionName: "@Url.Action("GetPositionName", "WorkflowDoc")",

@@ -30,8 +30,9 @@ BEGIN
 			W.CREATOR_LEVEL,
 			W.DOCUMENT_ID,
 			W.IS_ACTIVE,
-			-- a non-QMS category shows its system (K3L PRO): codes repeat across systems (P3, 2026-11-20)
-			CASE WHEN M.MGMT_SYSTEM IS NULL OR M.MGMT_SYSTEM = 'QMS' THEN M.DOCUMENT_CODE ELSE M.MGMT_SYSTEM + ' ' + M.DOCUMENT_CODE END AS DOCUMENT_CODE,
+			M.DOCUMENT_CODE,
+			-- the system of the workflow (2026-11-20): its category's; a level default serves QMS only
+			ISNULL(M.MGMT_SYSTEM, 'QMS') AS MGMT_SYSTEM,
 			CAST(ISNULL(STUFF((
 				SELECT ', ' + P.POSITION_NAME
 				FROM dbo.TB_M_POSITION P

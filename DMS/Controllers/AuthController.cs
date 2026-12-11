@@ -91,6 +91,15 @@ namespace DMS.Controllers
 
                         if (param != null) { param = param.Replace("&amp;", "&"); }
 
+                        // Temporary password from New User / Reset Password (2026-11-26): the
+                        // user sets their own before using the app (Startup keeps the rest locked).
+                        if (user.AD_USER != "1" && Services.UserAccountService.MustChangePassword(db, user.USERNAME))
+                        {
+                            HttpContext.Session.SetString(Services.UserAccountService.SessionMustChange, "1");
+                            return Json(new { status = true, message = "Login Successfull!", data = Url.Action("Profile", "User") });
+                        }
+                        HttpContext.Session.Remove(Services.UserAccountService.SessionMustChange);
+
                         return Json(new { status = true, message = "Login Successfull!", data = param });
                     }
                     else

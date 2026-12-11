@@ -418,7 +418,7 @@ namespace DMS.Controllers
 
         // Preview lembar pengesahan dengan data & tanda tangan contoh. POST + file = file
         // yang baru dipilih di form (belum disimpan); GET + code = template yang tersimpan.
-        public IActionResult PreviewTemplate(string code)
+        public IActionResult PreviewTemplate(string code, int? documentId = null)
         {
             if (HttpContext.Session.GetString("USERNAME") == null)
                 return Unauthorized();
@@ -442,6 +442,11 @@ namespace DMS.Controllers
 
                 using (workbook)
                 {
+                    // a document file without markers chosen in New Document: previewed with the
+                    // markers Save would add from its category template (2026-12-10)
+                    if (documentId != null && Request.HasFormContentType && Request.Form.Files.Count > 0 && !TemplateMarkerService.HasMarkers(workbook))
+                        TemplateAutoMarkService.Apply(workbook, TemplateAutoMarkService.CategoryTemplatePath(db, Environment.WebRootPath, documentId));
+
                     if (!TemplateMarkerService.HasMarkers(workbook))
                         return BadRequest("Template belum berpenanda DCS_, preview hanya tersedia untuk template berpenanda.");
 

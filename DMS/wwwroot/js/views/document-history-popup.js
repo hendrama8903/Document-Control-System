@@ -59,7 +59,7 @@ $(document).ready(function () {
             visible: true,
             displayMode: "compact",
             showPageSizeSelector: true,
-            allowedPageSizes: [10, 25, 50],
+            allowedPageSizes: DMS_PAGE_SIZES,
             showInfo: true,
             showNavigationButtons: true
         },
@@ -74,7 +74,7 @@ $(document).ready(function () {
                 }
             },
             { dataField: "DOCUMENT_TRANSACTION_NAME", caption: "Document Name", minWidth: 180 },
-            { dataField: "REVISION", caption: "Revision", alignment: "center", width: 80 },
+            { dataField: "REVISION", caption: "Revision", alignment: "center", width: 75 },
             {
                 dataField: "STATUS_DISPLAY",
                 caption: "Status",
@@ -94,7 +94,19 @@ $(document).ready(function () {
                         labelClass = "label label-primary";
                     }
 
-                    $("<span>").addClass(labelClass).text(row.STATUS_DISPLAY).appendTo(container);
+                    var $status = $("<span>").addClass(labelClass).text(row.STATUS_DISPLAY).appendTo(container);
+
+                    // A revision QMS rejected in P4D (2026-12-10): never in force, so not Obsolete;
+                    // the label opens the reason, who rejected it, when, and the markups.
+                    if (row.P4D_CTRL_ID) {
+                        $status.attr("class", "label label-danger dh-rejected").attr({ role: "button", tabindex: 0, title: "Reason: " + (row.P4D_REJECT_REASON || "-") })
+                            .append(' <i class="fa fa-commenting-o"></i>')
+                            .on("click keydown", function (e) {
+                                if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+                                e.preventDefault(); e.stopPropagation();
+                                dhShowRejection(row, $status);
+                            });
+                    }
 
                     // Revisions brought in by Legacy Import from the QMS master list: only the
                     // revision date was recorded there, the file itself is usually gone.
@@ -116,7 +128,31 @@ $(document).ready(function () {
                     container.text(value ? moment(value).format("DD-MM-YYYY") : "");
                 }
             },
-            { dataField: "CREATED_BY", caption: "Created By", width: 110 },
+            // what changed in the revision and what QMS said about it (2026-12-10)
+            {
+                caption: "Notes",
+                minWidth: 230,
+                cellTemplate: function (container, options) {
+                    var row = options.data;
+                    var change = [row.ITEM_CHANGED, row.REASON].filter(function (x) { return x && String(x).trim(); }).join(" - ");
+                    if (change) $("<div>").addClass("dh-note-change").attr("title", change).text(change).appendTo(container);
+                    if (row.P4D_CTRL_ID) {
+                        var $qms = $("<div>").addClass("dh-note-qms").appendTo(container);
+                        $("<b>").text("QMS: ").appendTo($qms);
+                        $("<span>").text(row.P4D_REJECT_REASON || "-").appendTo($qms);
+                        var meta = [row.P4D_REJECTED_BY, row.P4D_REJECTED_DT ? moment(row.P4D_REJECTED_DT).format("DD-MM-YYYY HH:mm") : null].filter(Boolean).join(" · ");
+                        var $meta = $("<div>").addClass("dh-note-meta").text(meta).appendTo(container);
+                        if (row.P4D_MARKUP_COUNT > 0 && row.FILE_PATH) {
+                            $("<a>").attr({ href: "javascript:void(0)", title: "Open the document with the QMS markup" }).addClass("dh-note-markup")
+                                .html('<i class="fa fa-pencil-square-o"></i> ' + row.P4D_MARKUP_COUNT + " markup" + (row.P4D_MARKUP_COUNT == 1 ? "" : "s"))
+                                .on("click", function () { dhViewWithMarkup(row); })
+                                .appendTo($meta);
+                        }
+                    }
+                    if (!change && !row.P4D_CTRL_ID) container.text("-");
+                }
+            },
+            { dataField: "CREATED_BY", caption: "Created By", width: 100 },
             {
                 dataField: "CREATED_DT",
                 caption: "Created Date",
@@ -150,7 +186,9 @@ $(document).ready(function () {
 
                     if (hasFile) {
                         btn.on("click", function () {
-                            onViewAttachment(historyRow.FILE_PATH, historyRow.DOCUMENT_TRANSACTION_ID, historyRow);
+                            // a revision QMS rejected: open it with the QMS markup (2026-12-10)
+                            if (historyRow.P4D_CTRL_ID) dhViewWithMarkup(historyRow);
+                            else onViewAttachment(historyRow.FILE_PATH, historyRow.DOCUMENT_TRANSACTION_ID, historyRow);
                         });
                     }
                 }
@@ -168,10 +206,33 @@ function onHistoryPrepare() {
     if (row == null) {
         return;
     }
+    openDocumentHistory(row.DOCUMENT_CODE);
+}
 
-    gHistoryDocumentCode = row.DOCUMENT_CODE;
-    $("#modal-title-history").text("Document History - " + row.DOCUMENT_CODE);
+// Also opened by Document Registration (Action > Revision History, 2026-12-10)
+function openDocumentHistory(documentCode) {
+    gHistoryDocumentCode = documentCode;
+    $("#modal-title-history").text("Document History - " + documentCode);
     $("#datagridHistory").dxDataGrid("instance").refresh();
 
     $("#modalDocumentHistory").modal();
+}
+
+// the QMS rejection of a revision, with its markups (wwwroot/js/rejection-card.js)
+function dhShowRejection(row, $anchor) {
+    var rev = row.REVISION != null ? " · Rev. " + row.REVISION : "";
+    dmsRejectionCard({
+        anchor: $anchor,
+        code: (row.DOCUMENT_CODE || "") + rev,
+        reason: row.P4D_REJECT_REASON,
+        by: row.P4D_REJECTED_BY,
+        at: row.P4D_REJECTED_DT,
+        markupCount: row.P4D_MARKUP_COUNT,
+        onViewMarkup: row.FILE_PATH ? function () { dhViewWithMarkup(row); } : null
+    });
+}
+
+function dhViewWithMarkup(row) {
+    dmsViewDocument(documentHistoryPopupConfig.urls.viewAttachment + "&markup=" + encodeURIComponent(row.P4D_CTRL_ID),
+        row.FILE_PATH, row.DOCUMENT_TRANSACTION_ID, "1", row);
 }

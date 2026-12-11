@@ -1,43 +1,63 @@
-﻿            <!-- RECOMMIT DINA -->
+﻿@*
+    Distribute Copies (redesign 2026-11-26): one dialog in place of the distribution list + the
+    "New Distribution" department grid + the separate Send. Every department, grouped by
+    division; sent / accepted ones are locked; "Same as Rev. n"; Save or Save & Send.
+    p4d-maintenance.js: dsOpen / dsRender / dsSave.
+*@
+<link rel="stylesheet" href="~/css/views/P4DMaintenance/_DistributionPopupForm.css" asp-append-version="true" />
 
-
-<div class="modal fade" id="modalDistribution" role="dialog" aria-labelledby="basicModal" aria-hidden="true" data-backdrop="static" data-keyboard="false">
-    <div class="modal-dialog modal-lg">
+<div class="modal fade" id="modalDistribution" role="dialog" aria-labelledby="modalDistribution-title" aria-hidden="true" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog">
         <div class="modal-content">
-            <!-- Modal Header -->
-            <div class="modal-header">
-                <button type="button" class="close" data-dismiss="modal" onclick="onclickClose()"><span aria-hidden="true">&times;</span><span class="sr-only">Close</span></button>
-                <h4 class="modal-title" id="modalDistribution-title"></h4>
-            </div>
-
-            <!-- Modal Body -->
-            <div class="modal-body">
-                <button type="button" class="btn btn-success" id="btn_addDistribution" style="width: 80px;"><i class="fa fa-plus"></i> Add</button>
-                <button type="button" class="btn btn-danger" id="btn_deleteDistribution" style="width: 80px;"><i class="fa fa-trash-o"></i> Delete</button>
-                <br />
-                <br />
-                <input class="form-control" id="distributionDocumentId" type="hidden" />
-
-                <table id="datagridDistribution" class="table table-bordered table-condensed" width="100%">
-                    <thead>
-                        <tr>
-                            <th class="text-center" width="35px"></th>
-                            <th class="text-center" width="35px">No</th>
-                            <th class="text-center">Division</th>
-                            <th class="text-center">Department</th>
-                            <th class="text-center">Date</th>
-                            <th class="text-center">Status</th>
-                        </tr>
-                    </thead>
-                </table>
-            </div>
-
-            <!-- Modal Footer -->
-            <div class="modal-footer">
-                <div class="col-xs-12 text-right">
-                    @*<button type="button" class="btn dp-btn dp-btn-primary" id="btn_okApproveReject">OK</button>
-                    <button type="button" class="btn dp-btn dp-btn-outline" id="btn_cancel" data-dismiss="modal">Cancel</button>*@
+            <div class="ds-head">
+                <div class="ds-head-icon"><i class="fa fa-share-alt"></i></div>
+                <div class="ds-head-text">
+                    <div class="ds-title" id="modalDistribution-title">Distribute Copies</div>
+                    <div class="ds-sub"><span class="ds-sub-code" id="dsCode"></span><span class="ds-sub-rev" id="dsRev"></span><span class="ds-sub-name" id="dsName"></span></div>
                 </div>
+                <button type="button" class="ds-close" data-dismiss="modal" aria-label="Close"><i class="fa fa-times"></i></button>
+            </div>
+
+            <div class="modal-body ds-body">
+                <div class="ds-tools" id="dsTools">
+                    <div class="ds-view" role="tablist">
+                        <button type="button" class="active" data-view="all">All</button>
+                        <button type="button" data-view="selected">Selected <span id="dsSelCount"></span></button>
+                    </div>
+                    <div class="ds-search">
+                        <i class="fa fa-search"></i>
+                        <input type="text" id="dsSearch" placeholder="Search division or department..." autocomplete="off" />
+                    </div>
+                    <button type="button" class="ds-tool" id="dsSamePrev" style="display:none;"><i class="fa fa-history"></i> <span></span></button>
+                </div>
+
+                <div class="ds-empty" id="dsEmptyHint">
+                    <i class="fa fa-info-circle"></i> Choose the departments that receive a controlled copy.
+                </div>
+
+                @* Simple table (Hendra 2026-11-26): department, division and a mark for the ones already sent *@
+                <div class="ds-table-wrap" id="dsTableWrap">
+                    <table class="ds-table">
+                        <thead>
+                            <tr>
+                                <th class="ds-col-check"><input type="checkbox" id="dsCheckAll" aria-label="Select all shown" /></th>
+                                <th>Department</th>
+                                <th>Division</th>
+                                <th class="ds-col-sent">Sent</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dsList"></tbody>
+                    </table>
+                </div>
+                <div class="ds-nomatch" id="dsNoMatch" style="display:none;">No division or department matches your search.</div>
+                <div class="ds-loading" id="dsLoading"><i class="fa fa-spinner fa-spin"></i> Loading departments...</div>
+            </div>
+
+            <div class="modal-footer ds-foot">
+                <div class="ds-summary" id="dsSummary"></div>
+                <button type="button" class="btn dp-btn dp-btn-outline" data-dismiss="modal">Close</button>
+                <button type="button" class="btn dp-btn dp-btn-outline" id="dsSave"><i class="fa fa-save"></i> Save</button>
+                <button type="button" class="btn dp-btn dp-btn-primary" id="dsSaveSend"><i class="fa fa-paper-plane-o"></i> <span id="dsSaveSendText">Save &amp; Send</span></button>
             </div>
         </div>
     </div>

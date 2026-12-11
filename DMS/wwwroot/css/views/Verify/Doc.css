@@ -1,0 +1,24 @@
+/* Document check page (document QR code, 2026-11-27) - extends Signature.css */
+.vfd-inline { display: inline; font-size: inherit; margin: 0; }
+
+.vfd-copy { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; margin: -8px 0 20px; border: 1px solid #D5E3F8; border-radius: 8px; background: #F4F8FF; color: #1C3FA6; }
+.vfd-copy > i { font-size: 18px; margin-top: 2px; }
+.vfd-copy b { display: block; font-size: 14px; font-weight: 600; }
+.vfd-copy span { font-size: 13px; color: #475467; }
+.vfd-copy-bad { border-color: #F3C6C6; background: #FFF6F5; color: #B42318; }
+
+.vfd-sign-title { margin: 22px 0 8px; font-size: 13px; font-weight: 700; color: #344054; }
+.vfd-signs { list-style: none; margin: 0; padding: 0; border: 1px solid #EEF1F5; border-radius: 8px; }
+.vfd-signs li { display: flex; align-items: center; gap: 12px; padding: 9px 12px; font-size: 13px; }
+.vfd-signs li + li { border-top: 1px solid #EEF1F5; }
+.vfd-sign-kind { flex: 0 0 100px; font-weight: 600; color: #667085; }
+.vfd-sign-name { flex: 1 1 auto; min-width: 0; color: #101828; font-weight: 600; }
+.vfd-sign-name small { display: block; font-weight: 400; color: #667085; }
+.vfd-sign-date { flex: none; color: #667085; }
+
+.vfd-actions { margin-top: 20px; }
+.vfd-actions .dp-btn { display: inline-flex; align-items: center; gap: 6px; }
+
+@media (max-width: 600px) {
+    .vfd-sign-kind { flex-basis: 84px; }
+}

@@ -7,76 +7,65 @@
             <div class="adf-header">
                 <div class="adf-header-icon"><i class="fa fa-file-text-o"></i></div>
                 <div>
-                    <div class="adf-header-title" id="modal-title">New Registration</div>
-                    <div class="adf-header-sub">Fill in the document information below</div>
+                    <div class="adf-header-title" id="modal-title">Register Document</div>
+                    <div class="adf-header-sub" id="modal-sub">Choose an approved document to register it for hardcopy distribution.</div>
                 </div>
                 <button type="button" class="adf-close" data-dismiss="modal"><i class="fa fa-times"></i></button>
             </div>
 
             <!-- Body -->
+            @* Register Document (2026-11-26): the user only chooses a document; what follows from it
+               is a read-only summary instead of locked inputs. The hidden inputs keep the values
+               p4d-maintenance.js sends on Save. *@
             <div class="modal-body">
-                <div class="adf-band adf-band-blue">
-                    <div class="adf-band-icon"><i class="fa fa-file-text-o"></i></div>
-                    Document Information
+                <div class="form-group rg-pick" id="rgPick">
+                    <label class="control-label" for="addEditDocumentNo">Document <span class="text-red">*</span></label>
+                    <select class="form-control" id="addEditDocumentNo"></select>
+                    <div class="rg-pick-hint">Approved documents of your department that are not registered yet.</div>
+                </div>
+                <input id="addEditDocumentId" type="hidden" />
+                <input id="addEditDocumentName" type="hidden" />
+                <input id="addEditRevision" type="hidden" />
+                <input id="addEditDivision" type="hidden" />
+                <input id="addEditDepartment" type="hidden" />
+
+                <div class="rg-empty" id="rgEmpty">
+                    <i class="fa fa-file-text-o"></i>
+                    <span>Choose a document to see its details.</span>
                 </div>
 
-                <div class="row">
-                    <div class="col-md-5 form-group">
-                        <label class="control-label">Document No <span class="text-red">*</span></label>
-                        @*<input class="form-control" id="addEditDocumentNo" type="text" oninput="removeWhiteSpace(this)" maxlength="255" />*@
-                        <select class="form-control" id="addEditDocumentNo"></select>
-                        <input class="form-control" id="addEditDocumentId" type="hidden" />
-                    </div>
-                    <div class="col-md-2 form-group" id="divRevision">
-                        <label class="control-label">Revision</label>
-                        <div class="adf-locked-wrap">
-                            <input class="form-control" id="addEditRevision" type="text" disabled="disabled" />
-                            <i class="fa fa-lock"></i>
+                <div class="rg-card" id="rgCard" style="display:none;">
+                    <div class="rg-card-head">
+                        <div class="rg-card-id">
+                            <span class="rg-code" id="rgCode"></span>
+                            <span class="rg-rev" id="rgRev"></span>
+                            <span class="rg-status" id="rgStatus"></span>
                         </div>
+                        <div class="rg-name" id="rgName"></div>
                     </div>
-                    <div class="col-md-5 form-group">
-                        <label class="control-label">Document Name <span class="text-red">*</span></label>
-                        <div class="adf-locked-wrap">
-                            <input class="form-control" id="addEditDocumentName" type="text" oninput="removeWhiteSpace(this)" maxlength="255" />
-                            <i class="fa fa-lock"></i>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="adf-band adf-band-green">
-                    <div class="adf-band-icon"><i class="fa fa-sitemap"></i></div>
-                    Organization
-                </div>
-
-                <div class="row">
-                    <div class="col-md-6 form-group" id="divDivision">
-                        <label class="control-label">Division <span class="text-red">*</span></label>
-                        <div class="adf-locked-wrap">
-                            <input class="form-control" id="addEditDivision" type="text" oninput="removeWhiteSpace(this)" maxlength="255" />
-                            <i class="fa fa-lock"></i>
-                        </div>
-                    </div>
-                    <div class="col-md-6 form-group" id="divDepartment">
-                        <label class="control-label">Department <span class="text-red">*</span></label>
-                        <div class="adf-locked-wrap">
-                            <input class="form-control" id="addEditDepartment" type="text" oninput="removeWhiteSpace(this)" maxlength="255" />
-                            <i class="fa fa-lock"></i>
-                        </div>
+                    <dl class="rg-facts" id="rgFacts"></dl>
+                    <div class="rg-card-foot" id="rgViewWrap">
+                        <button type="button" class="rg-view" id="rgView"><i class="fa fa-eye"></i> View document</button>
                     </div>
                 </div>
 
                 <div class="row" id="divLocation">
                     <div class="col-md-12 form-group">
-                        <label class="control-label">Location <span class="text-red">*</span></label>
-                        <input class="form-control" id="addEditLocation" type="text" oninput="removeWhiteSpace(this)" maxlength="255" />
+                        <label class="control-label" for="addEditLocation">Location <span class="text-red">*</span></label>
+                        <input class="form-control" id="addEditLocation" type="text" oninput="removeWhiteSpace(this)" maxlength="255" placeholder="Where the hardcopy is kept" />
                     </div>
+                </div>
+
+                <div class="rg-next" id="rgNext">
+                    <i class="fa fa-info-circle"></i>
+                    <span><b>Next:</b> hand the hardcopy to Document Control. They receive and accept it, then set where the copies are distributed.</span>
                 </div>
             </div>
 
             <!-- Sticky Footer -->
             <div class="modal-footer">
                 <button type="button" class="btn dp-btn dp-btn-outline" id="btn_cancel" data-dismiss="modal"><i class="fa fa-times"></i> Cancel</button>
-                <button type="button" class="btn dp-btn dp-btn-primary" id="btn_save"><i class="fa fa-save"></i> Save</button>
+                <button type="button" class="btn dp-btn dp-btn-primary" id="btn_save"><i class="fa fa-check"></i> <span id="btn_save_text">Register</span></button>
             </div>
         </div>
     </div>

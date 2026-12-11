@@ -55,7 +55,7 @@ $(document).ready(function () {
             var d = $.Deferred();
             var data = dalFilters();
             data.skip = loadOptions.skip || 0;
-            data.take = loadOptions.take || 25;
+            data.take = loadOptions.take || 0;   // 0 = all rows
             $.ajax({ type: "POST", url: documentAccessLogConfig.urls.search, data: data })
                 .done(function (r) {
                     if (r.status === true) d.resolve(r.data, { totalCount: r.totalCount });
@@ -75,7 +75,7 @@ $(document).ready(function () {
         sorting: { mode: "none" },
         noDataText: "No document access recorded for this filter.",
         paging: { pageSize: 25 },
-        pager: { visible: true, showPageSizeSelector: true, allowedPageSizes: [25, 50, 100], showInfo: true, showNavigationButtons: true },
+        pager: { visible: true, showPageSizeSelector: true, allowedPageSizes: DMS_PAGE_SIZES, showInfo: true, showNavigationButtons: true },
         columns: [
             {
                 dataField: "ACCESS_DT", caption: "Time", width: 150,

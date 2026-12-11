@@ -1,5 +1,7 @@
 <script type="text/javascript">
     var userProfileConfig = {
+        mustChangePassword: @Json.Serialize(ViewData["MustChangePassword"] as bool? == true),
+        homeUrl: "@Url.Action("Index", "Home")",
         urls: {
             getProfileDetail: "@Url.Action("GetProfileDetail", "User")",
             uploadSignature: "@Url.Action("UploadSignature", "User")",

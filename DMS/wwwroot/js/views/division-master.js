@@ -76,7 +76,8 @@ $(document).ready(function () {
             showCheckBoxesMode: "always",
             allowSelectAll: false
         },
-        onSelectionChanged: function () {
+        onSelectionChanged: function (e) {
+            if (dmsKeepOneSelected(e)) return;
             updateActionButtons();
         },
         onRowPrepared: function (e) {

@@ -1,0 +1,77 @@
+/* QMS markup layer over the document viewer pages (pdf-markup.js, 2026-12-10) */
+.mk-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.mk-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.mk-pins { position: absolute; inset: 0; }
+.mk-pin {
+    position: absolute; width: 28px; height: 28px; margin: -28px 0 0 -4px; border: 2px solid #fff; border-radius: 14px 14px 14px 2px;
+    color: #fff; font-size: 12px; display: flex; align-items: center; justify-content: center; cursor: pointer;
+    box-shadow: 0 3px 8px rgba(0,0,0,.35); pointer-events: auto; padding: 0;
+}
+.mk-pin:hover { transform: scale(1.08); }
+
+body.mk-drawing .mk-layer { pointer-events: auto; touch-action: none; cursor: crosshair; }
+body[data-mk-tool="NOTE"] .mk-layer { cursor: copy; }
+body.mk-erasing .mk-mark { pointer-events: stroke; cursor: pointer; }
+body.mk-erasing rect.mk-mark { pointer-events: all; }
+body.mk-erasing .mk-mark:hover { stroke: #F04438 !important; stroke-opacity: 1 !important; }
+body.mk-erasing .mk-layer, body.mk-erasing .mk-svg { pointer-events: none; }
+
+/* toolbar on the right */
+.mk-bar {
+    position: fixed; top: 14px; right: 14px; z-index: 40; display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+    background: rgba(17,24,39,.92); color: #fff; border-radius: 12px; padding: 8px; box-shadow: 0 10px 24px rgba(0,0,0,.35);
+    font: 12px 'Inter', 'Segoe UI', sans-serif;
+}
+.mk-bar-head { display: flex; align-items: center; gap: 6px; font-weight: 600; padding: 2px 4px 6px; border-bottom: 1px solid rgba(255,255,255,.12); white-space: nowrap; }
+.mk-bar-head .fa { color: #FDB022; }
+.mk-tools { display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.mk-edit { display: none; flex-direction: column; gap: 4px; align-items: center; padding-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,.12); }
+.mk-bar.can-edit .mk-edit { display: flex; }
+.mk-tool {
+    width: 38px; height: 34px; border: none; border-radius: 8px; background: transparent; color: #E5E7EB; font-size: 15px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 4px; position: relative;
+}
+.mk-tool:hover { background: rgba(255,255,255,.12); color: #fff; }
+.mk-tool.active { background: #1455D9; color: #fff; }
+.mk-tool:focus-visible { outline: 2px solid #84ADFF; outline-offset: 1px; }
+.mk-count { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #F04438; color: #fff; font-size: 10px; line-height: 16px; }
+.mk-colors { display: flex; flex-direction: column; gap: 5px; padding: 4px 0; }
+.mk-color { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.mk-color.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.35); }
+.mk-bar.mk-error .mk-tools { display: none; }
+
+/* list of marks */
+.mk-list {
+    position: fixed; top: 14px; right: 82px; z-index: 39; width: 290px; max-height: calc(100vh - 110px); overflow-y: auto; display: none;
+    background: #fff; color: #1F2937; border-radius: 12px; box-shadow: 0 14px 34px rgba(0,0,0,.35); font: 13px 'Inter', 'Segoe UI', sans-serif;
+}
+.mk-list.open { display: block; }
+.mk-list-head { position: sticky; top: 0; background: #fff; display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; font-weight: 700; border-bottom: 1px solid #EEF0F3; }
+.mk-list-close { border: none; background: none; font-size: 20px; color: #98A2B3; cursor: pointer; line-height: 1; }
+.mk-list-empty { padding: 14px 12px; color: #667085; }
+.mk-item { display: flex; gap: 10px; width: 100%; text-align: left; padding: 9px 12px; border: none; border-bottom: 1px solid #F2F4F7; background: #fff; cursor: pointer; font: inherit; color: inherit; }
+.mk-item:hover { background: #F5F8FF; }
+.mk-item-page { flex: none; font-size: 11px; font-weight: 700; color: #1455D9; background: #EAF2FF; border-radius: 6px; padding: 2px 6px; height: fit-content; }
+.mk-item-body b { display: block; font-weight: 600; word-break: break-word; }
+.mk-item-body small { display: block; color: #667085; font-size: 11.5px; margin-top: 2px; }
+
+/* note popover and editor */
+.mk-popover {
+    position: fixed; z-index: 60; width: 280px; background: #fff; color: #1F2937; border-radius: 10px; padding: 12px;
+    box-shadow: 0 14px 34px rgba(0,0,0,.35); font: 13px 'Inter', 'Segoe UI', sans-serif;
+}
+.mk-popover-title { font-weight: 700; margin-bottom: 8px; }
+.mk-popover-text { white-space: pre-wrap; word-break: break-word; line-height: 1.45; }
+.mk-popover-meta { margin-top: 8px; color: #667085; font-size: 11.5px; }
+.mk-popover textarea { width: 100%; box-sizing: border-box; border: 1px solid #D0D5DD; border-radius: 8px; padding: 8px; font: inherit; resize: vertical; }
+.mk-popover textarea:focus { outline: none; border-color: #1455D9; box-shadow: 0 0 0 3px rgba(20,85,217,.12); }
+.mk-editor-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.mk-btn { border: 1px solid #D0D5DD; background: #fff; color: #344054; border-radius: 8px; padding: 6px 12px; font: 600 12.5px 'Inter', 'Segoe UI', sans-serif; cursor: pointer; }
+.mk-btn-primary { background: #1455D9; border-color: #1455D9; color: #fff; }
+.mk-link-danger { margin-top: 8px; border: none; background: none; color: #D92D20; padding: 0; font: 600 12px 'Inter', 'Segoe UI', sans-serif; cursor: pointer; }
+
+#mk-toast {
+    position: fixed; left: 50%; bottom: 74px; transform: translateX(-50%); z-index: 70; display: none;
+    background: #111827; color: #fff; padding: 8px 14px; border-radius: 8px; font: 13px 'Inter', 'Segoe UI', sans-serif;
+}
+#mk-toast.bad { background: #B42318; }

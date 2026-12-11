@@ -80,10 +80,7 @@ $(document).ready(function () {
             allowSelectAll: false
         },
         onSelectionChanged: function (e) {
-            if (e.selectedRowKeys.length > 1) {
-                e.component.selectRows(e.currentSelectedRowKeys, false);
-                return;
-            }
+            if (dmsKeepOneSelected(e)) return;
             updateActionButtons();
         },
         onRowPrepared: function (e) {
@@ -108,6 +105,21 @@ $(document).ready(function () {
                 }
             },
             {
+                // the system of the workflow: its category's, QMS for a level default (2026-11-20)
+                dataField: "MGMT_SYSTEM",
+                caption: "System",
+                alignment: "center",
+                width: 90,
+                fixed: true,
+                fixedPosition: "left",
+                allowHeaderFiltering: true,
+                headerFilter: { visible: true },
+                cellTemplate: function (container, options) {
+                    var sys = options.value || "QMS";
+                    $("<span>").addClass("wf-sys wf-sys-" + sys.toLowerCase()).text(sys).appendTo(container);
+                }
+            },
+            {
                 dataField: "DOCUMENT_LEVEL",
                 caption: "Document Level",
                 alignment: "center",
@@ -126,7 +138,7 @@ $(document).ready(function () {
                     if (options.data.DOCUMENT_ID) {
                         $("<span>").addClass("wf-cat-pill").text(options.data.DOCUMENT_CODE).appendTo(container);
                     } else {
-                        $("<span>").addClass("wf-cat-default").text("Default (all categories)").appendTo(container);
+                        $("<span>").addClass("wf-cat-default").text("Default (all QMS categories)").appendTo(container);
                     }
                 }
             },
@@ -282,9 +294,8 @@ function buildDetailTable() {
     $("#detailgrid").dataTable().fnDestroy();
     detailTable = $('#detailgrid').DataTable({
         "ordering"      : false,
-        "oLanguage"     : { "sEmptyTable": "Data not found." },
-        "scrollY"       : '190px',
-        "scrollCollapse": false,
+        // no inner scroll: the list grows and the form body scrolls (2026-11-21)
+        "oLanguage"     : { "sEmptyTable": "No step yet - add a position above, or use the guideline." },
         "paging"        : false,
         "info"          : false,
         "searching"     : false,
@@ -292,7 +303,7 @@ function buildDetailTable() {
         "columnDefs"    : [
             {
                 "targets"   : [0],
-                "width"     : "16%",
+                "width"     : "14%",
                 "className" : "seq text-center",
                 "render"    : function (data) {
                     return '<span class="wfd-drag" title="Drag to change the order"><i class="fa fa-bars"></i></span>' +
@@ -452,12 +463,59 @@ function confirmWithImpact(id, action, question, onYes) {
     });
 }
 
-// Dropdown kategori bergantung pada Document Level terpilih.
+// Dropdown kategori bergantung pada System dan Document Level terpilih (2026-11-20): QMS may leave
+// it empty for the level default; another system has no default, so its category is required.
+function wfSystem() { return $('#addEditWorkflowSystem').val() || "QMS"; }
 function setCategorySelect(level) {
-    setDataSelect2WithParam("addEditWorkflowCategory", workflowDocConfig.urls.getDocumentCategories, "- Default (all categories) -", level || "");
+    var sys = wfSystem();
+    setDataSelect2WithParam("addEditWorkflowCategory",
+        workflowDocConfig.urls.getDocumentCategories + "?mgmtSystem=" + encodeURIComponent(sys),
+        sys === "QMS" ? "- Default (all QMS categories) -" : "- Choose -", level || "");
+    $('#wfdCategoryOptional').toggle(sys === "QMS");
+    $('#wfdCategoryRequired').toggle(sys !== "QMS");
+    wfRefreshGuide();
+}
+
+// The approval guideline of K3L / ENV (SHE/ACU-SFH-01/005, SHE/ACU-ENV-02/006) can fill the steps
+var WF_GUIDE_TEXT = {
+    K3L: { 1: "Div. Head SHE → Min. EO → Ketua P2K3", 2: "Sekretariat SMK3 → Dept. Head / Sekretaris P2K3 → Min. EO",
+           3: "Staff SHE → Section Head SHE → Dept. Head / Sekretaris P2K3", 4: "Staff SHE → Section Head SHE → Dept. Head / Sekretaris P2K3" },
+    ENV: { 1: "Div. Head SHE → Min. EO → President Director", 2: "Min. Section Head SHE → Min. Div. Head → Min. EO",
+           3: "Min. Staff → Min. Section Head SHE → Min. Dept. Head", 4: "Min. Staff → Min. Section Head SHE → Min. Dept. Head" }
+};
+function wfRefreshGuide() {
+    var text = (WF_GUIDE_TEXT[wfSystem()] || {})[$('#addEditWorkflowDocLevel').val()];
+    $('#wfdGuide').toggle(!!text && gScreenMode !== 'EDIT');
+    $('#wfdGuideText').html(text ? "<b>" + wfSystem() + " guideline:</b> " + $("<div>").text(text).html() : "");
+}
+
+function wfUseGuideline() {
+    var level = $('#addEditWorkflowDocLevel').val(), creator = $('#addEditPositionName').val();
+    if (!creator) { showErrorMesgGrowl("Choose the Creator Level first: the first step is the creator."); return; }
+    $.getJSON(workflowDocConfig.urls.getGuidelineSteps, { mgmtSystem: wfSystem(), level: level, creatorLevel: creator }).done(function (r) {
+        if (!r || r.status !== true) { showErrorMesgGrowl((r && r.message) || "The guideline could not be loaded."); return; }
+        var apply = function () {
+            detailData = mapDetailRows(r.steps);
+            renderDetail();
+            showSuccessMesgGrowl("Steps filled from the " + wfSystem() + " guideline (creator in the guideline: " + r.creator + "). Review them, then save.");
+        };
+        if (detailData.length > 0) showConfirmMesg("Replace the current steps with the guideline's?", apply, "Confirmation");
+        else apply();
+    });
 }
 
 $(document).ready(function() {
+
+    (workflowDocConfig.mgmtSystems || []).forEach(function (s) {
+        $('<option>').val(s.code).text(s.code).attr('title', s.name).appendTo('#addEditWorkflowSystem');
+    });
+    $('#addEditWorkflowSystem').select2({ width: '100%', minimumResultsForSearch: Infinity, dropdownParent: $('#modalAddEdit') });
+    $('#addEditWorkflowSystem').on('change', function () {
+        if (gScreenMode == 'EDIT') return;
+        $("#addEditWorkflowCategory").find('option').remove().end().val(null).trigger("change");
+        setCategorySelect($('#addEditWorkflowDocLevel').val());
+    });
+    $('#btn_use_guideline').on('click', wfUseGuideline);
 
     setDataSelect2WithParam("addEditWorkflowDocLevel", workflowDocConfig.urls.systemValues, "- Choose -", "LEVEL_CODE");
     // CREATOR_LEVEL = POSITION_LEVEL pembuat (bukan ID jabatan) - satu
@@ -472,6 +530,7 @@ $(document).ready(function() {
         $("#addEditWorkflowCategory").val(null).trigger("change");
         setCategorySelect($(this).val());
     });
+    $("#addEditPositionName").on("change", wfRefreshGuide);
 
     $("#btn_add").on("click", function() {
         onAddPrepare();
@@ -538,6 +597,7 @@ function onAddPrepare() {
     gId = null;
     $("#datagrid").dxDataGrid("instance").clearSelection();
     $('#modal-title').html("New Workflow");
+    $('#addEditWorkflowSystem').val("QMS").trigger("change.select2").prop('disabled', false);
     $("#addEditWorkflowDocLevel").val("").trigger("change");
     $("#addEditPositionName").val("").trigger("change");
     $("#addEditWorkflowCategory").val(null).trigger("change");
@@ -593,6 +653,8 @@ function onEditPrepare() {
                 var data = result.data;
                 gScreenMode = 'EDIT';
                 $('#modal-title').html("Edit Workflow" + (row.IS_ACTIVE === false ? " (Inactive)" : ""));
+                $('#addEditWorkflowSystem').val(result.mgmtSystem || "QMS").trigger("change.select2").prop("disabled", true);
+                $('#wfdGuide').hide();
                 $('#addEditWorkflowDocLevel').select2("trigger", "select", { data: { id: gCode.toString(), text: gCode.toString() } });
                 $('#addEditPositionName').select2("trigger", "select", { data: { id: gName.toString(), text: result.creatorText || ("Level " + gName) } });
                 if (row.DOCUMENT_ID) {
@@ -693,6 +755,8 @@ function onDuplicatePrepare(row) {
 
             onAddPrepare();
             $('#modal-title').html("Duplicate Workflow");
+            $('#addEditWorkflowSystem').val(result.mgmtSystem || "QMS").trigger("change.select2");
+            setCategorySelect(row.DOCUMENT_LEVEL);
             $('#addEditWorkflowDocLevel').select2("trigger", "select", { data: { id: row.DOCUMENT_LEVEL.toString(), text: row.DOCUMENT_LEVEL.toString() } });
             $('#addEditPositionName').select2("trigger", "select", { data: { id: row.CREATOR_LEVEL.toString(), text: result.creatorText || ("Level " + row.CREATOR_LEVEL) } });
             if (row.DOCUMENT_ID) {
@@ -813,6 +877,9 @@ function confirmAddEditData() {
     else if (!$("#addEditPositionName").val()) {
         showErrorMesgGrowl("Creator Level cannot be empty");
     }
+    else if (gScreenMode != 'EDIT' && wfSystem() !== "QMS" && !$('#addEditWorkflowCategory').val()) {
+        showErrorMesgGrowl(wfSystem() + " has no default workflow: choose the Document Category");
+    }
     else if (detailData.length == 0) {
         showErrorMesgGrowl("Detail Workflow cannot be empty");
     }
@@ -840,6 +907,7 @@ function addEditData() {
         data.DOCUMENT_LEVEL  = $('#addEditWorkflowDocLevel').val();
         data.CREATOR_LEVEL   = $('#addEditPositionName').val();
         data.DOCUMENT_ID     = category ? category : null;
+        data.MGMT_SYSTEM     = wfSystem();
     });
 
     popUpProgressShow();

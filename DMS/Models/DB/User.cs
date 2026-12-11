@@ -24,7 +24,21 @@ namespace DMS.Models.DB
         [NotMapped]
         public bool HAS_LOCAL_PASSWORD => !string.IsNullOrEmpty(PASSWORD);
         public string? FULL_NAME { get; set; }
+        /// <summary>
+        /// Name printed in signature boxes (2026-11-26); empty = FULL_NAME. Not read by the user
+        /// stored procedures (FromSqlRaw), so it is filled and saved by UserController itself.
+        /// </summary>
+        [NotMapped]
+        public string? DOCUMENT_NAME { get; set; }
         public string? EMAIL { get; set; }
+        /// <summary>
+        /// Email notification on for this user (2026-12-08). Not read by the user stored procedures;
+        /// only right on users that come from NotificationRecipientService.
+        /// </summary>
+        [NotMapped, JsonIgnore]
+        public bool EMAIL_ENABLED { get; set; } = true;
+        [NotMapped, JsonIgnore]
+        public bool CAN_EMAIL => EMAIL_ENABLED && !string.IsNullOrWhiteSpace(EMAIL);
         public string? PHONE { get; set; }
         public string? ROLE_ID { get; set; }
         public string? ROLE_NAME { get; set; }

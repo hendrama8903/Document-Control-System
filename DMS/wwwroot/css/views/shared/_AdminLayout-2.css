@@ -4,3 +4,32 @@
 .adm-docsearch input:focus { background: #fff; border-color: #2450D8; box-shadow: 0 0 0 3px rgba(36,80,216,.12); }
 .adm-docsearch ~ .adm-top-right { margin-left: 0; flex: none; }
 @media (max-width: 768px) { .adm-docsearch { flex: 1 1 auto; margin: 0 8px; } .adm-crumb { display: none; } }
+
+/* QR scan button in the search box and its camera dialog (2026-11-27, js/qr-scan.js) */
+.adm-docsearch input { padding-right: 62px; }
+.adm-docsearch .dms-clear-btn { right: 36px; }
+.adm-scan-btn {
+    position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+    background: transparent; color: #667085; font-size: 15px; cursor: pointer;
+}
+.adm-scan-btn:hover, .adm-scan-btn:focus-visible { background: #EEF2FF; color: #2450D8; outline: none; }
+
+.qrs-overlay { position: fixed; inset: 0; z-index: 3000; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(16, 24, 40, .55); }
+.qrs-overlay.open { display: flex; }
+.qrs-box { width: 100%; max-width: 460px; background: #fff; border-radius: 14px; box-shadow: 0 20px 48px rgba(16, 24, 40, .25); overflow: hidden; }
+.qrs-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px 12px; }
+.qrs-head-icon { flex: none; width: 36px; height: 36px; border-radius: 10px; background: #EEF2FF; color: #2450D8; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+.qrs-head-text { flex: 1 1 auto; min-width: 0; }
+.qrs-title { font-size: 15px; font-weight: 700; color: #101828; }
+.qrs-sub { font-size: 12.5px; color: #667085; margin-top: 2px; }
+.qrs-close { flex: none; border: 0; background: none; color: #98A2B3; font-size: 16px; padding: 4px; cursor: pointer; }
+.qrs-close:hover { color: #475467; }
+.qrs-camera { position: relative; margin: 0 18px; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: #101828; }
+.qrs-camera video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.qrs-frame { position: absolute; left: 50%; top: 50%; width: 52%; aspect-ratio: 1; transform: translate(-50%, -50%); border: 2px solid rgba(255, 255, 255, .85); border-radius: 12px; box-shadow: 0 0 0 999px rgba(16, 24, 40, .35); pointer-events: none; }
+.qrs-status { min-height: 20px; margin: 10px 18px 0; font-size: 13px; color: #475467; }
+.qrs-status.qrs-ok { color: #027A48; font-weight: 600; }
+.qrs-status.qrs-bad { color: #B42318; }
+.qrs-foot { margin: 8px 18px 16px; padding-top: 10px; border-top: 1px solid #EEF1F5; font-size: 12px; color: #98A2B3; }

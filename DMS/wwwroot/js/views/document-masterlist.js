@@ -401,7 +401,7 @@ function mlBuildGrid() {
         sorting: { mode: "multiple" },
         filterRow: { visible: false, applyFilter: "auto" },
         paging: { pageSize: 50 },
-        pager: { visible: true, displayMode: "compact", showPageSizeSelector: true, allowedPageSizes: [25, 50, 100], showInfo: true, showNavigationButtons: true },
+        pager: { visible: true, displayMode: "compact", showPageSizeSelector: true, allowedPageSizes: DMS_PAGE_SIZES, showInfo: true, showNavigationButtons: true },
         grouping: { autoExpandAll: true },
         groupPanel: { visible: false },
         noDataText: "No valid documents for this filter.",

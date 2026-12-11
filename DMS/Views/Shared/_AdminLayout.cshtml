@@ -8,6 +8,7 @@
     <meta charset="utf-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <title>Document Control System - @ViewData["Title"]</title>
+    <link rel="icon" href="~/favicon.ico" asp-append-version="true">
     <meta content="width=device-width, initial-scale=1" name="viewport">
     <!-- Bootstrap -->
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" asp-append-version="true">
@@ -59,7 +60,7 @@
         <aside class="adm-sidebar" id="admSidebar">
             <div class="adm-rail">
                 <a class="adm-rail-ic" href="~/" title="Home">
-                    <img src="~/images/logo.png" alt="Document Control System">
+                    <img src="~/images/logo_mark.png" alt="Document Control System">
                 </a>
                 <button type="button" class="adm-rail-collapse" onclick="admToggleCollapse()" title="Hide menu" aria-expanded="true">
                     <i class="fa fa-angle-double-left"></i>
@@ -89,6 +90,11 @@
                            value="@(Context.Request.Path.StartsWithSegments("/Search") ? Context.Request.Query["q"].ToString() : "")"
                            aria-label="Search documents by number, title or content" maxlength="200">
                     <button type="button" class="dms-clear-btn" title="Clear" aria-label="Clear search"><i class="fa fa-times-circle"></i></button>
+                    @* scan the QR code printed on a document with the webcam (2026-11-27, js/qr-scan.js) *@
+                    @if (DMS.Services.DocumentQrService.Enabled)
+                    {
+                        <button type="button" class="adm-scan-btn" id="admQrScan" title="Scan a document QR code" aria-label="Scan a document QR code"><i class="fa fa-qrcode"></i></button>
+                    }
                 </form>
                 <link rel="stylesheet" href="~/css/views/shared/_AdminLayout-2.css" asp-append-version="true" />
                 <div class="adm-top-right">
@@ -152,23 +158,30 @@
     <script src="~/lib/microsoft/signalr/dist/browser/signalr.js" asp-append-version="true"></script>
     @* Dialog tanda tangan elektronik (Draw/Type) - dipakai Save, Approve, Mengetahui (2026-11-06) *@
     @await Html.PartialAsync("_SignaturePad")
+    <script>
+        var qrScanConfig = {
+            jsqr: "@Url.Content("~/lib/jsqr/jsQR.js")",
+            docUrl: "@Url.Content("~/Verify/Doc")",
+            signatureUrl: "@Url.Content("~/Verify/Signature/")",
+            searchUrl: "@Url.Action("Index", "Search")"
+        };
+    </script>
+    <script src="~/js/qr-scan.js" asp-append-version="true"></script>
 </body>
 </html>
 
 <script type="text/javascript">
+    // The hub puts this connection in the group of the login session itself (NotificationsHub,
+    // 2026-12-01). The message is shown as text: it can contain a document title.
     var connection = new signalR.HubConnectionBuilder().withUrl("/notificationsHub").build();
     connection.on("ReceiveMessage", function (message) {
-        if (message != "") {
-            showSuccessMesgGrowl(message);
+        if (message) {
+            showSuccessMesgGrowl($("<div>").text(String(message)).html());
             GetListNotif();
         }
     });
 
-    connection.start().then(() => {
-        connection.invoke("AddToGroup", "@Html.Raw(HttpContextAccessor.HttpContext.Session.GetString("USERNAME"))").catch((err) => {
-            console.error("Error when add group:", err);
-        });
-    }).catch((err) => {
+    connection.start().catch((err) => {
         console.error("Error connecting to the hub:", err);
     });
 
@@ -177,12 +190,21 @@
     });
 
     // Session expired: the server answers AJAX calls with 401 (RequireLoginFilter, 2026-11-11).
-    var gSessionRedirecting = false;
+    // 2026-12-01: the session ends after 30 minutes without activity (Startup). Going straight to
+    // the login page lost what the user had typed (e.g. a long New Document form), so ask first:
+    // log in again in a new tab and come back, or leave the page.
+    var gSessionDialogOpen = false;
     $(document).ajaxError(function (event, xhr) {
-        if (xhr && xhr.status === 401 && !gSessionRedirecting) {
-            gSessionRedirecting = true;
-            window.location.href = "/Auth/Login?param=" + encodeURIComponent(window.location.pathname + window.location.search);
-        }
+        if (!xhr || xhr.status !== 401 || gSessionDialogOpen) return;
+        gSessionDialogOpen = true;
+        if ($.unblockUI) $.unblockUI();
+        var loginUrl = "/Auth/Login?param=" + encodeURIComponent(window.location.pathname + window.location.search);
+        showConfirmMesg(
+            "Your session ended after 30 minutes without activity. What you typed on this page is still here: log in again in a new tab, then come back to this tab and try again.",
+            function () { window.open("/Auth/Login", "_blank"); gSessionDialogOpen = false; },
+            "Session Expired", "Log In in New Tab", "Go to Login Page",
+            function () { window.location.href = loginUrl; },
+            "msg-warning");
     });
 
     function GetListNotif() {

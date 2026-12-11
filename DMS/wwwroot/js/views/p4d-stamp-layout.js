@@ -108,6 +108,7 @@ function spOpen(ctrlId, docNo) {
             $("#spCustomHint").text(isChange ? "Positions fixed on this document" : "This revision only");
             $("#spReasonField").toggleClass("visible", isChange);
             $("#spReason").val("");
+            dpClearInvalid("#spReason");   // a fresh dialog starts without the red outline
 
             var $banner = $("#spBanner").removeClass("visible info");
             if (!isChange && result.inheritedFrom) {
@@ -254,7 +255,8 @@ function spRender() {
     $("#spPanelTitle").text(StampCore.NAMES[gSp.stamp] + " · " + orientation);
     $("#spPageLabel").text(gSp.pdf ? "Page " + gSp.current + " of " + gSp.pdf.numPages + " · " + orientation
         + (own ? " · own position for this page" : "") : "");
-    $("#spWidth").val(Math.round(cur.w / StampCore.MM)).prop("disabled", !editable);
+    var wr = StampCore.widthRangeMm(p4dMaintenanceConfig.stampLimits, gSp.stamp);
+    $("#spWidth").attr({ min: wr.min, max: wr.max }).val(Math.round(cur.w / StampCore.MM)).prop("disabled", !editable);
     $("#spWidthText").text(Math.round(cur.w / StampCore.MM) + " mm");
     if (!$("#spX").is(":focus")) $("#spX").val(Math.round(cur.x / StampCore.MM));
     if (!$("#spY").is(":focus")) $("#spY").val(Math.round(cur.y / StampCore.MM));
@@ -315,7 +317,8 @@ var SP_STAMP_WHEN = {
     MASTER: "On the original Document Control opens in the QMS menus, from Accept on.",
     CONTROLLED: "On copies viewed or printed by the departments it is sent to, with the copy number.",
     UNCONTROLLED: "On copies downloaded by users other than the creator and Document Control.",
-    OBSOLETE: "On every copy once a new revision replaces this one. Set it now: it cannot be changed later."
+    OBSOLETE: "On every copy once a new revision replaces this one. Set it now: it cannot be changed later.",
+    QR: "On every page: document number and revision (and copy number) for scanning."
 };
 
 function spSelectStamp(type) {
@@ -348,7 +351,7 @@ function spAccept() {
     var reason = $.trim($("#spReason").val());
     if (isChange && reason.length < 5) {
         showErrorMesgGrowl("Enter the reason for changing the stamp position (at least 5 characters).");
-        $("#spReason").focus();
+        dpMarkInvalid("#spReason");
         return;
     }
 

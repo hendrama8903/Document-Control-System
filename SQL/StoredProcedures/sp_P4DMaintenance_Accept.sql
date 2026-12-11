@@ -51,6 +51,17 @@ BEGIN TRY
 		, CHANGED_BY = @LOGIN_USER
 		, CHANGED_DT = GETDATE()
 	WHERE DOCUMENT_CTRL_ID = @DOCUMENT_CTRL_ID
+		AND [STATUS] = '1'
+
+	-- Concurrency (2026-11-21): the status check above and this update are two statements, so two
+	-- Document Control users accepting at the same moment both passed it. Only the one that still
+	-- finds it On Progress changes it now; the other is told to refresh.
+	IF @@ROWCOUNT = 0
+	BEGIN
+		SET @RETURN_MSG = 'ERROR: Document No ' + @cur_DOCUMENT_NO + ' was just processed by another user. Please refresh.';
+		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
+		RETURN 0;
+	END
 
 	SET @RETURN_MSG = 'Successfully Accept Data'
 	EXEC sp_WriteLog @PROCESS_ID, '2', 'INF', @RETURN_MSG, @LOCATION, @LOGIN_USER

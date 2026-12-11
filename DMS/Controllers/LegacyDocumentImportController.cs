@@ -408,6 +408,7 @@ namespace DMS.Controllers
                         ResolveMgmtSystem(row, mgmtSystems);   // first: the category depends on it
                         ValidateRow(row, zipEntries, categories, divisions, departments, classifications);
                     }
+                    ValidateAgainstRegistered(rows);   // needs the resolved system/category/department
 
                     string DistributionText(LegacyDocumentImportRow r) =>
                         string.Join(", ", r.ResolvedDistribution.Select(d => departments.FirstOrDefault(p => p.DEPARTMENT_ID == d.DepartmentId)?.DEPARTMENT_CODE + " " + d.Date.ToString("dd-MM-yyyy")));
@@ -495,12 +496,11 @@ namespace DMS.Controllers
                                     ZipArchiveEntry entry = zipEntries[row.FileName.ToLower()];
                                     string extension = Path.GetExtension(entry.Name);
                                     string safeName = row.DocumentCode.Replace(" ", "_").Replace("/", "_");
-                                    string savedFileName = safeName + "-" + DateTime.Now.ToFileTime() + extension;
-                                    savedFullPath = fullFolderPath + savedFileName;
-
+                                    string savedFileName;
                                     using (Stream entryStream = entry.Open())
-                                    using (FileStream fileStream = new FileStream(savedFullPath, FileMode.Create))
+                                    using (FileStream fileStream = DMS.Services.UploadPath.CreateUniqueFile(fullFolderPath, safeName, extension, out savedFileName))
                                     {
+                                        savedFullPath = fullFolderPath + savedFileName;
                                         entryStream.CopyTo(fileStream);
                                     }
 
@@ -567,11 +567,9 @@ namespace DMS.Controllers
                                     {
                                         string extension = Path.GetExtension(historyEntry.Name);
                                         string safeName = row.DocumentCode.Replace(" ", "_").Replace("/", "_");
-                                        string savedFileName = safeName + "-rev" + row.Revision + "-" + DateTime.Now.ToFileTime() + extension;
-                                        string savedFullPath = fullFolderPath + savedFileName;
-
+                                        string savedFileName;
                                         using (Stream entryStream = historyEntry.Open())
-                                        using (FileStream fileStream = new FileStream(savedFullPath, FileMode.Create))
+                                        using (FileStream fileStream = DMS.Services.UploadPath.CreateUniqueFile(fullFolderPath, safeName + "-rev" + row.Revision, extension, out savedFileName))
                                         {
                                             entryStream.CopyTo(fileStream);
                                         }
@@ -749,6 +747,51 @@ namespace DMS.Controllers
                         groupRows.First(x => x.Revision == maxRevision).IsCurrentRevision = true;
                     }
                 }
+            }
+        }
+
+        // 2026-11-30: a row that adds older history to a document already in DMS must belong to
+        // that document - same Management System, Category and Department - so a mistyped number
+        // cannot slip revisions into another document's history. It also may not repeat a revision
+        // that document's history already holds (uploading the same history file twice).
+        private void ValidateAgainstRegistered(List<LegacyDocumentImportRow> rows)
+        {
+            var appendRows = rows.Where(x => x.IsHistoryOnlyAppend && !string.IsNullOrWhiteSpace(x.DocumentCode)).ToList();
+            if (appendRows.Count == 0) return;
+
+            var registered = OrgChangeService.Query(db, @"
+                SELECT D.DOCUMENT_CODE, ISNULL(D.MGMT_SYSTEM, 'QMS') AS MGMT_SYSTEM, D.DOCUMENT_ID, D.DEPARTMENT,
+                       M.DOCUMENT_CODE AS CATEGORY_CODE, DEP.DEPARTMENT_CODE
+                FROM dbo.TB_R_DOCUMENT D
+                LEFT JOIN dbo.TB_M_DOCUMENT M ON M.DOCUMENT_ID = D.DOCUMENT_ID
+                LEFT JOIN dbo.TB_M_DEPARTMENT DEP ON DEP.DEPARTMENT_ID = D.DEPARTMENT
+                WHERE ISNULL(D.DELETE_FLAG, 0) = 0")
+                .GroupBy(r => ((string)r["DOCUMENT_CODE"] ?? "").Trim().ToUpper())
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var historyRevisions = OrgChangeService.Query(db,
+                    "SELECT DISTINCT DOCUMENT_CODE, REVISION FROM dbo.TB_R_DOCUMENT_HISTORY WHERE REVISION IS NOT NULL")
+                .Select(r => (((string)r["DOCUMENT_CODE"] ?? "").Trim().ToUpper(), Convert.ToInt32(r["REVISION"])))
+                .ToHashSet();
+
+            foreach (LegacyDocumentImportRow row in appendRows)
+            {
+                string code = row.DocumentCode.Trim().ToUpper();
+                if (registered.TryGetValue(code, out var doc))
+                {
+                    string docSystem = (string)doc["MGMT_SYSTEM"];
+                    if (!string.IsNullOrEmpty(row.ResolvedMgmtSystem) && !string.Equals(docSystem, row.ResolvedMgmtSystem, StringComparison.OrdinalIgnoreCase))
+                        row.AddError("Management System " + row.ResolvedMgmtSystem + " does not match the registered document '" + row.DocumentCode + "' (" + docSystem + "). Check the Document Code.");
+
+                    if (row.ResolvedDocumentId != null && doc["DOCUMENT_ID"] != null && Convert.ToInt32(doc["DOCUMENT_ID"]) != row.ResolvedDocumentId)
+                        row.AddError("Category Code '" + row.CategoryCode + "' does not match the registered document '" + row.DocumentCode + "' (" + doc["CATEGORY_CODE"] + "). Check the Document Code.");
+
+                    if (row.ResolvedDepartmentId != null && doc["DEPARTMENT"] != null && Convert.ToInt32(doc["DEPARTMENT"]) != row.ResolvedDepartmentId)
+                        row.AddError("Department Code '" + row.DepartmentCode + "' does not match the registered document '" + row.DocumentCode + "' (" + doc["DEPARTMENT_CODE"] + "). Use the department of the registered document.");
+                }
+
+                if (row.Revision != null && historyRevisions.Contains((code, row.Revision.Value)))
+                    row.AddError("Revision " + row.Revision + " is already in the history of Document Code '" + row.DocumentCode + "', so it cannot be imported again.");
             }
         }
 

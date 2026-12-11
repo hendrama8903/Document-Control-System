@@ -21,8 +21,11 @@ namespace DMS.Services
 
         public const string DeniedMessage = "You do not have access to this document.";
 
-        // TEMP_<file name>.pdf, plus the stamped copies TEMP_<file name>_wm.pdf / _print_wm.pdf
-        static readonly Regex TempPdf = new Regex(@"^TEMP_(?<name>.+?)(_print_wm|_wm)?\.pdf$", RegexOptions.IgnoreCase);
+        // TEMP_<file name>.pdf, the per-request stamped copies TEMP_<file name>_view_<guid>.pdf /
+        // _print_<guid>.pdf (PreviewFileService, 2026-11-21), and the shared copies of before that
+        // (_wm, _print_wm, _x<n> - the print copies had no match, so only Document Control got them)
+        static readonly Regex TempPdf = new Regex(
+            @"^TEMP_(?<name>.+?)((_view|_print)_[0-9a-f]{32}|_print_wm(_x\d+)?|_wm|_x\d+)?\.pdf$", RegexOptions.IgnoreCase);
 
         /// <summary>Access to a file by its path relative to wwwroot, e.g. /Upload/ATTACHMENT/DOCUMENT_TRANSACTION/x.xlsx.</summary>
         public static Access CheckFile(HttpContext http, DBContext db, string relativePath)

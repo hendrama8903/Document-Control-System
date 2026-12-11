@@ -15,8 +15,10 @@
     var setting = 'TULIS', hasProfileImage = false, loading = false;
     var tabsBox = document.getElementById('esignTabs');
     var loadingBox = document.getElementById('esignLoading');
-    var qrPanel = document.getElementById('esignQrPanel');
-    var uploadPanel = document.getElementById('esignUploadPanel');
+    var consentCheck = document.getElementById('esignConsentCheck');
+    var signer = { name: '', position: '' }, profileImage = null;
+    var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    function $id(id) { return document.getElementById(id); }
 
     // Kanvas tajam di layar high-DPI; koordinat yang disimpan tetap skala logis 600x200
     function setupCanvas() {
@@ -41,6 +43,7 @@
             ctx.stroke();
         });
         hint.style.display = strokes.length ? 'none' : '';
+        renderPreview();
     }
 
     function point(e) {
@@ -70,9 +73,10 @@
             : setting === 'QR' ? true
             : setting === 'UPLOAD' ? hasProfileImage
             : mode === 'DRAW' ? pointCount() >= 10 : textInput.value.trim().length >= 2;
-        confirmBtn.disabled = !ok;
+        confirmBtn.disabled = !ok || !consentCheck.checked;
         errorBox.textContent = '';
         if (mode === 'TYPE') renderFonts();
+        renderPreview();
     }
 
     function renderFonts() {
@@ -82,7 +86,7 @@
             var b = document.createElement('button');
             b.type = 'button'; b.className = 'esign-font' + (f === font ? ' active' : '');
             b.style.fontFamily = '"' + f + '", cursive'; b.textContent = text; b.title = f;
-            b.onclick = function () { font = f; renderFonts(); };
+            b.onclick = function () { font = f; renderFonts(); renderPreview(); };
             fontsBox.appendChild(b);
         });
     }
@@ -101,6 +105,7 @@
     });
     document.getElementById('esignClear').onclick = function () { strokes = []; redraw(); refresh(); };
     textInput.addEventListener('input', refresh);
+    consentCheck.addEventListener('change', refresh);
 
     function close() { overlay.classList.remove('open'); options = {}; }
     document.getElementById('esignCancel').onclick = close;
@@ -121,13 +126,28 @@
 
     window.openSignaturePad = function (opts) {
         options = opts || {};
-        document.getElementById('esignTitle').textContent = options.title || 'Sign document';
-        document.getElementById('esignSub').textContent = options.subtitle || '';
-        document.getElementById('esignConsent').textContent = options.consent ||
-            'By signing, I confirm that I have reviewed this document and that this electronic signature is mine.';
+        $id('esignTitle').textContent = options.title || 'Sign document';
+
+        // the document being signed; without one (e.g. not numbered yet) the subtitle
+        var doc = options.document || {};
+        var hasDoc = !!(doc.code || doc.name);
+        $id('esignDoc').style.display = doc.code ? '' : 'none';
+        $id('esignDocCode').textContent = doc.code || '';
+        $id('esignDocRev').textContent = doc.revision !== undefined && doc.revision !== null && doc.revision !== '' ? 'Rev. ' + doc.revision : '';
+        $id('esignDocRev').style.display = $id('esignDocRev').textContent ? '' : 'none';
+        $id('esignSub').textContent = hasDoc && doc.name ? doc.name : (options.subtitle || '');
+
+        $id('esignRole').textContent = options.role || '';
+        $id('esignRole').style.display = options.role ? '' : 'none';
+        $id('esignConsent').textContent = options.consent ||
+            'I have reviewed this document and this electronic signature is mine.';
+        consentCheck.checked = false;
         confirmBtn.textContent = options.confirmText || 'Sign';
         strokes = []; textInput.value = options.defaultName || ''; font = FONTS[0];
+        signer = { name: '', position: '' };
+        showSigner();
         overlay.classList.add('open');
+        setting = null;
         showPanels(null);
         loading = true; refresh();
 
@@ -136,8 +156,11 @@
             .then(function (res) {
                 if (!res || res.status !== true) throw new Error((res && res.message) || 'Signature settings could not be loaded.');
                 setting = res.method || 'TULIS';
-                hasProfileImage = !!res.profileImage;
-                if (hasProfileImage) document.getElementById('esignUploadImg').src = res.profileImage;
+                profileImage = res.profileImage || null;
+                hasProfileImage = !!profileImage;
+                signer = res.signer || signer;
+                if (!textInput.value && signer.name) textInput.value = signer.name;
+                showSigner();
                 loading = false;
                 showPanels(setting);
             })
@@ -149,20 +172,86 @@
             });
     };
 
+    function showSigner() {
+        var name = signer.name || '';
+        var position = options.position || signer.position || '';
+        $id('esignSignerName').textContent = name || '...';
+        $id('esignSignerPos').textContent = position ? ' · ' + position : '';
+        var initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w.charAt(0); }).join('').toUpperCase();
+        $id('esignAvatar').textContent = initials || '?';
+        $id('esignPreviewName').textContent = name || 'Your name';
+        $id('esignPreviewPos').textContent = position;
+        var d = new Date();
+        $id('esignPreviewDate').textContent = d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear();
+    }
+
+    // The signature part of the preview box, following the signing method.
+    function renderPreview() {
+        var box = $id('esignPreviewSign');
+        if (!box) return;
+        box.innerHTML = '';
+        box.className = 'esign-preview-sign';
+        if (setting === 'QR') {
+            box.innerHTML = '<i class="fa fa-qrcode"></i>';
+            box.classList.add('is-qr');
+        } else if (setting === 'UPLOAD') {
+            if (hasProfileImage) {
+                var img = document.createElement('img'); img.src = profileImage; img.alt = 'Your signature';
+                box.appendChild(img);
+            } else {
+                box.innerHTML = '<span class="esign-preview-empty">No image</span>';
+            }
+        } else if (setting === 'TULIS' && mode === 'DRAW') {
+            if (!strokes.length) { box.innerHTML = '<span class="esign-preview-empty">Your signature</span>'; return; }
+            var c = document.createElement('canvas');
+            var ratio = window.devicePixelRatio || 1, pw = 150, ph = 50;
+            c.width = pw * ratio; c.height = ph * ratio; c.style.width = pw + 'px'; c.style.height = ph + 'px';
+            var p = c.getContext('2d');
+            p.setTransform(ratio * pw / W, 0, 0, ratio * ph / H, 0, 0);
+            p.strokeStyle = '#142878'; p.fillStyle = '#142878'; p.lineWidth = 3.2; p.lineCap = 'round'; p.lineJoin = 'round';
+            strokes.forEach(function (s) {
+                p.beginPath(); p.moveTo(s[0][0], s[0][1]);
+                if (s.length === 1) { p.arc(s[0][0], s[0][1], 1.6, 0, Math.PI * 2); p.fill(); return; }
+                for (var i = 1; i < s.length; i++) p.lineTo(s[i][0], s[i][1]);
+                p.stroke();
+            });
+            box.appendChild(c);
+        } else if (setting === 'TULIS') {
+            var t = document.createElement('span');
+            t.className = 'esign-preview-typed';
+            t.style.fontFamily = '"' + font + '", cursive';
+            t.textContent = textInput.value.trim() || 'Your Name';
+            box.appendChild(t);
+        }
+    }
+
+    var METHOD_TEXT = {
+        QR: 'A QR code. Scanning it opens a verification page in DCS that shows who signed and when.',
+        UPLOAD: 'The signature image from your Profile.',
+        TULIS: 'Your drawn or typed signature, with your name and position.'
+    };
+    var METHOD_ICON = { QR: 'fa-qrcode', UPLOAD: 'fa-picture-o', TULIS: 'fa-pencil' };
+
     // null = only the loading text; otherwise the panels for that signing method.
     function showPanels(method) {
         loadingBox.style.display = method === null && loading ? '' : 'none';
         tabsBox.style.display = method === 'TULIS' ? '' : 'none';
-        qrPanel.style.display = method === 'QR' ? '' : 'none';
-        uploadPanel.style.display = method === 'UPLOAD' ? '' : 'none';
-        document.getElementById('esignUploadPreview').style.display = hasProfileImage ? '' : 'none';
-        document.getElementById('esignUploadText').style.display = hasProfileImage ? '' : 'none';
-        document.getElementById('esignUploadMissing').style.display = hasProfileImage ? 'none' : '';
+        $id('esignPrint').style.display = method ? '' : 'none';
+        $id('esignHeadIcon').innerHTML = '<i class="fa ' + (METHOD_ICON[method] || 'fa-pencil') + '"></i>';
+
+        var desc = $id('esignPrintDesc');
+        if (method === 'UPLOAD' && !hasProfileImage) {
+            desc.innerHTML = '<span class="esign-warn">No signature image yet.</span> Upload it in ' +
+                '<a href="/User/Profile" target="_blank">Profile</a> first, then sign again.';
+        } else {
+            desc.textContent = METHOD_TEXT[method] || '';
+        }
+
         if (method === 'TULIS') {
             setMode('DRAW');
         } else {
-            document.getElementById('esignDrawPanel').style.display = 'none';
-            document.getElementById('esignTypePanel').style.display = 'none';
+            $id('esignDrawPanel').style.display = 'none';
+            $id('esignTypePanel').style.display = 'none';
             refresh();
         }
     }

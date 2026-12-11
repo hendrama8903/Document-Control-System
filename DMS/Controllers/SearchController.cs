@@ -61,6 +61,12 @@ namespace DMS.Controllers
             if (HttpContext.Session.GetString("USERNAME") == null)
                 return Redirect("/Auth/Login?param=" + Uri.EscapeDataString(Request.Path + Request.QueryString));
 
+            // A QR scanned with a USB scanner types its link into this box (2026-11-27): the document
+            // QR opens the document check, a signature QR its verification. Only the query part is
+            // kept, so a QR printed with another server address still works here.
+            IActionResult scanned = ScannedQr(q);
+            if (scanned != null) return scanned;
+
             ViewData["Title"] = "Search Documents";
             var model = new PageModel
             {
@@ -74,6 +80,28 @@ namespace DMS.Controllers
 
             if (model.Terms.Count > 0) Search(model);
             return View(model);
+        }
+
+        static readonly System.Text.RegularExpressions.Regex DocQr =
+            new(@"Verify/Doc\?(\S+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        static readonly System.Text.RegularExpressions.Regex SignQr =
+            new(@"Verify/Signature/([0-9a-fA-F]{32})(?![0-9a-fA-F])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        IActionResult ScannedQr(string q)
+        {
+            if (string.IsNullOrWhiteSpace(q)) return null;
+            var doc = DocQr.Match(q);
+            if (doc.Success)
+            {
+                var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery("?" + doc.Groups[1].Value);
+                int? Int(string key) => query.TryGetValue(key, out var v) && int.TryParse(v, out int n) ? n : null;
+                string no = query.TryGetValue("no", out var noValue) ? noValue.ToString() : null;
+                if (!string.IsNullOrWhiteSpace(no))
+                    return RedirectToAction("Doc", "Verify", new { no, rev = Int("rev"), copy = Int("copy") });
+            }
+            var sign = SignQr.Match(q);
+            if (sign.Success) return Redirect("/Verify/Signature/" + sign.Groups[1].Value.ToLowerInvariant());
+            return null;
         }
 
         private void Search(PageModel model)

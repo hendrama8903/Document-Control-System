@@ -58,24 +58,52 @@ BEGIN
             RETURN 0;
         END
 
-        INSERT INTO [dbo].[TB_R_APPROVAL_REASSIGN_LOG] (
-            APPROVAL_ID, WORKFLOW_SEQ, OLD_APPROVER, NEW_APPROVER, REASON, CREATED_BY, CREATED_DT
-        ) VALUES (
-            @APPROVAL_ID, @WORKFLOW_SEQ, @OLD_APPROVER, @NEW_APPROVER, @REASON, @LOGIN_USER, GETDATE()
-        );
+        -- Concurrency (2026-11-21): the check above and this update are two statements, and the
+        -- step can be approved, rejected or reassigned by someone else in between - the update
+        -- then overwrote the approver of a step that was already done. It now changes the step only
+        -- while it is still pending, with the same approver, on an approval still in progress;
+        -- the log is written only when it did. The header is locked first, in the same order as
+        -- sp_Approval_Approve / Reject (header, then step), so the two never deadlock.
+        DECLARE @H_STATUS CHAR(1);
+
+        BEGIN TRANSACTION;
+
+        SELECT @H_STATUS = APPROVAL_STATUS
+        FROM [dbo].[TB_R_APPROVAL_H] WITH (UPDLOCK, HOLDLOCK)
+        WHERE APPROVAL_ID = @APPROVAL_ID;
 
         UPDATE [dbo].[TB_R_APPROVAL_D]
         SET APPROVER   = @NEW_APPROVER,
             CHANGED_BY = @LOGIN_USER,
             CHANGED_DT = GETDATE()
         WHERE APPROVAL_ID = @APPROVAL_ID
-          AND WORKFLOW_SEQ = @WORKFLOW_SEQ;
+          AND WORKFLOW_SEQ = @WORKFLOW_SEQ
+          AND STATUS = '0'
+          AND APPROVER = @OLD_APPROVER
+          AND @H_STATUS = '0';
+
+        IF @@ROWCOUNT = 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+            SET @RETURN_MSG = 'ERROR: This approval step was just processed by another user. Please refresh and try again.';
+            EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
+            RETURN 0;
+        END
+
+        INSERT INTO [dbo].[TB_R_APPROVAL_REASSIGN_LOG] (
+            APPROVAL_ID, WORKFLOW_SEQ, OLD_APPROVER, NEW_APPROVER, REASON, CREATED_BY, CREATED_DT
+        ) VALUES (
+            @APPROVAL_ID, @WORKFLOW_SEQ, @OLD_APPROVER, @NEW_APPROVER, @REASON, @LOGIN_USER, GETDATE()
+        );
+
+        COMMIT TRANSACTION;
 
         SET @RETURN_MSG = 'Successfully reassigned approver';
         EXEC sp_WriteLog @PROCESS_ID, '2', 'INF', @RETURN_MSG, @LOCATION, @LOGIN_USER
         RETURN 1;
     END TRY
     BEGIN CATCH
+        IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
         SET @RETURN_MSG = 'ERROR: ' + ERROR_PROCEDURE() + ': ' + ERROR_MESSAGE() + ', at line = ' + CAST(ERROR_LINE() AS VARCHAR);
         EXEC sp_WriteLog @PROCESS_ID, '4', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
         RETURN 0;

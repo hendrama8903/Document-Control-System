@@ -20,6 +20,9 @@ namespace DMS.Models.DB
         // Either-of-two step (Management System P4, 2026-11-20). FromSqlRaw: in sp_Workflow_DocGetByCode/GetByName.
         public int? ALT_POSITION_ID { get; set; }
         public string? ALT_POSITION_NAME { get; set; }
+        // The system the workflow is set up for (form only; the workflow itself is tied to its category).
+        [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+        public string? MGMT_SYSTEM { get; set; }
     }
     public partial class WorkflowDocArr : BaseModel
     {
@@ -34,6 +37,8 @@ namespace DMS.Models.DB
         public string? POSITION_NAME { get; set; }
         public string? CREATOR_NAME { get; set; }
         public string? NOTES { get; set; }
+        // its category's system, QMS for a level default (sp_Workflow_DocSearch, 2026-11-20)
+        public string? MGMT_SYSTEM { get; set; }
     }
 
     /// <summary>Satu langkah pratinjau approval chain (sp_WorkflowDoc_Preview).</summary>

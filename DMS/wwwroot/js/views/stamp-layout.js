@@ -55,7 +55,8 @@ function slRender() {
     var cur = slPlace(gSl.stamp);
     var editable = slEditable();
     $("#slPanelTitle").text(StampCore.NAMES[gSl.stamp] + " · " + (o === "P" ? "Portrait" : "Landscape"));
-    $("#slWidth").val(Math.round(cur.w / StampCore.MM)).prop("disabled", !editable);
+    var wr = StampCore.widthRangeMm(stampLayoutConfig, gSl.stamp);
+    $("#slWidth").attr({ min: wr.min, max: wr.max }).val(Math.round(cur.w / StampCore.MM)).prop("disabled", !editable);
     $("#slWidthText").text(Math.round(cur.w / StampCore.MM) + " mm");
     if (!$("#slX").is(":focus")) $("#slX").val(Math.round(cur.x / StampCore.MM));
     if (!$("#slY").is(":focus")) $("#slY").val(Math.round(cur.y / StampCore.MM));

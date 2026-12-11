@@ -1,0 +1,136 @@
+@* Opened by scanning the document QR code printed on every page (2026-11-27), see VerifyController.Doc. *@
+@model DMS.Controllers.VerifyController.DocumentScanInfo
+@{
+    string rev = Model.Revision?.ToString() ?? "-";
+    bool withdrawn = Model.CopyWithdrawnDt != null;
+    string KindName(string kind) => kind switch
+    {
+        "CREATOR" => "Prepared",
+        "APPROVAL" => "Approved",
+        "ACK" => "Acknowledged",
+        _ => kind
+    };
+}
+<link rel="stylesheet" href="~/css/views/Verify/Signature.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/css/views/Verify/Doc.css" asp-append-version="true" />
+
+<section class="content">
+    <div class="vf-card dp-card">
+        @if (Model.Verdict == "NOTFOUND")
+        {
+            <div class="vf-result vf-bad">
+                <i class="fa fa-times-circle"></i>
+                <div>
+                    <b>Document not found</b>
+                    <span>
+                        @if (Model.RenumberedTo != null)
+                        {
+                            @:This number is no longer used. The document continues as <b class="vfd-inline">@Model.RenumberedTo</b>.
+                        }
+                        else
+                        {
+                            @:No DCS document has the number <b class="vfd-inline">@(string.IsNullOrEmpty(Model.No) ? "-" : Model.No)</b>@(Model.Revision != null ? " Rev. " + Model.Revision : ""). The copy may not be genuine.
+                        }
+                    </span>
+                </div>
+            </div>
+        }
+        else
+        {
+            string css = Model.Verdict == "OK" ? "vf-ok" : Model.Verdict == "DRAFT" ? "vf-warn" : "vf-bad";
+            string icon = Model.Verdict == "OK" ? "fa-check-circle" : Model.Verdict == "DRAFT" ? "fa-exclamation-triangle" : "fa-times-circle";
+            <div class="vf-result @css">
+                <i class="fa @icon"></i>
+                <div>
+                    @switch (Model.Verdict)
+                    {
+                        case "OK":
+                            <b>Current revision</b>
+                            <span>Rev. @rev is the revision in force. This copy can be used.</span>
+                            break;
+                        case "OBSOLETE":
+                            <b>Obsolete revision - do not use</b>
+                            <span>
+                                Rev. @rev has been replaced@(Model.CurrentRevision != null ? " by Rev. " + Model.CurrentRevision : "").
+                                Return this copy to Document Control and use the current revision.
+                            </span>
+                            break;
+                        case "DRAFT":
+                            <b>Not approved yet</b>
+                            <span>Rev. @rev is still waiting for approval. It is not a valid document yet.</span>
+                            break;
+                        default:
+                            <b>Not valid</b>
+                            <span>Rev. @rev is @((Model.StatusName ?? "not valid").ToLower()). Do not use this copy.</span>
+                            break;
+                    }
+                </div>
+            </div>
+
+            @if (Model.CopyNo != null)
+            {
+                <div class="vfd-copy @(!Model.CopyFound || withdrawn ? "vfd-copy-bad" : "")">
+                    <i class="fa @(!Model.CopyFound || withdrawn ? "fa-ban" : "fa-hashtag")"></i>
+                    <div>
+                        @if (!Model.CopyFound)
+                        {
+                            <b>Controlled copy no. @Model.CopyNo.Value.ToString("00") is not in the Copy Register</b>
+                            <span>This copy was not issued by Document Control.</span>
+                        }
+                        else if (withdrawn)
+                        {
+                            <b>Controlled copy no. @Model.CopyNo.Value.ToString("00") was withdrawn</b>
+                            <span>Withdrawn by @Model.CopyWithdrawnBy on @Model.CopyWithdrawnDt?.ToString("dd MMM yyyy")@(string.IsNullOrEmpty(Model.CopyWithdrawNote) ? "" : " · " + Model.CopyWithdrawNote). It should no longer be in circulation.</span>
+                        }
+                        else
+                        {
+                            <b>Controlled copy no. @Model.CopyNo.Value.ToString("00") · in circulation</b>
+                            <span>Issued to @(Model.CopyRecipient ?? "-") by @Model.CopyIssuedBy on @Model.CopyIssuedDt?.ToString("dd MMM yyyy").</span>
+                        }
+                    </div>
+                </div>
+            }
+
+            <dl class="vf-details">
+                <dt>Document No.</dt><dd>@Model.No</dd>
+                <dt>Title</dt><dd>@(Model.Title ?? "-")</dd>
+                <dt>Revision</dt><dd>Rev. @rev@(Model.StatusName != null ? " · " + Model.StatusName : "")</dd>
+                @if (Model.CurrentRevision != null && Model.CurrentRevision != Model.Revision)
+                {
+                    <dt>Current Revision</dt><dd>Rev. @Model.CurrentRevision</dd>
+                }
+                <dt>Department</dt><dd>@(Model.Department ?? "-")</dd>
+                @if (!string.IsNullOrEmpty(Model.System))
+                {
+                    <dt>System</dt><dd>@Model.System</dd>
+                }
+                @if (Model.DocumentDate != null)
+                {
+                    <dt>Document Date</dt><dd>@Model.DocumentDate.Value.ToString("dd MMM yyyy")</dd>
+                }
+            </dl>
+
+            @if (Model.Signatures.Count > 0)
+            {
+                <div class="vfd-sign-title">Signatures</div>
+                <ul class="vfd-signs">
+                    @foreach (var s in Model.Signatures)
+                    {
+                        <li>
+                            <span class="vfd-sign-kind">@KindName(s.Kind)</span>
+                            <span class="vfd-sign-name">@s.Name<small>@s.Position</small></span>
+                            <span class="vfd-sign-date">@s.SignedDt.ToString("dd MMM yyyy")</span>
+                        </li>
+                    }
+                </ul>
+            }
+
+            <div class="vfd-actions">
+                <a class="dp-btn dp-btn-primary" href="@Url.Action("Index", "Search", new { q = Model.Verdict == "OBSOLETE" && Model.RenumberedTo != null ? Model.RenumberedTo : Model.No })">
+                    <i class="fa fa-folder-open-o"></i> Open @(Model.Verdict == "OBSOLETE" ? "Current Revision" : "Document")
+                </a>
+            </div>
+        }
+        <div class="vf-again"><a href="@Url.Content("~/Verify/Index")"><i class="fa fa-qrcode"></i> Check Another Document</a></div>
+    </div>
+</section>

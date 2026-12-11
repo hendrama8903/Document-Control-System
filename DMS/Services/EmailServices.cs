@@ -23,6 +23,20 @@ public class EmailService
             return;
         }
 
+        // One empty or mistyped address used to fail the whole email, which Hangfire then retried.
+        var recipients = new Dictionary<string, MailAddress>(StringComparer.OrdinalIgnoreCase);
+        foreach (string toAddress in toAddresses ?? new List<string>())
+        {
+            if (string.IsNullOrWhiteSpace(toAddress)) continue;
+            if (MailAddress.TryCreate(toAddress.Trim(), out MailAddress address)) recipients[address.Address] = address;
+            else Console.WriteLine($"Invalid email address skipped: {toAddress} ({subject})");
+        }
+        if (recipients.Count == 0)
+        {
+            Console.WriteLine($"Email has no valid recipient, not sent: {subject}");
+            return;
+        }
+
         using (var client = new SmtpClient(Config.smtpServer))
         {
             client.Port = (int)Config.port;
@@ -39,9 +53,9 @@ public class EmailService
                 IsBodyHtml = true
             };
 
-            foreach (var toAddress in toAddresses)
+            foreach (MailAddress address in recipients.Values)
             {
-                message.To.Add(toAddress);
+                message.To.Add(address);
             }
 
             try

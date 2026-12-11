@@ -20,7 +20,9 @@ namespace DMS.Services
         public const string Controlled = "CONTROLLED";
         public const string Uncontrolled = "UNCONTROLLED";
         public const string Obsolete = "OBSOLETE";
-        public static readonly string[] StampTypes = { Master, Controlled, Uncontrolled, Obsolete };
+        /// <summary>Document QR code (2026-11-27, Services/DocumentQrService): placed like a stamp.</summary>
+        public const string Qr = "QR";
+        public static readonly string[] StampTypes = { Master, Controlled, Uncontrolled, Obsolete, Qr };
 
         public const string Portrait = "P";
         public const string Landscape = "L";
@@ -30,6 +32,11 @@ namespace DMS.Services
         public const double SafeMarginPt = 14.17;
         /// <summary>Smallest and largest stamp width; below the minimum the stamp text is unreadable.</summary>
         public const double MinWidthPt = 100, MaxWidthPt = 340;
+        /// <summary>QR code size: 1.5 cm still scans after a photocopy, 4 cm is plenty.</summary>
+        public const double QrMinWidthPt = 42.5, QrMaxWidthPt = 113.4;
+
+        static double MinWidthOf(string stampType) => stampType == Qr ? QrMinWidthPt : MinWidthPt;
+        static double MaxWidthOf(string stampType) => stampType == Qr ? QrMaxWidthPt : MaxWidthPt;
         /// <summary>Note lines (copy number, recipient...) under a stamp.</summary>
         public const double NoteGapPt = 3, NoteLineHeightPt = 9;
 
@@ -75,6 +82,9 @@ namespace DMS.Services
             P(Uncontrolled, Landscape, 39.310m, 88.800m, 21.380m),
             P(Obsolete, Portrait, 34.881m, 93.190m, 30.238m),
             P(Obsolete, Landscape, 39.310m, 90.370m, 21.380m),
+            // QR code 2 cm (57 pt) in the bottom-left corner, inside the 5 mm safe margin
+            P(Qr, Portrait, 3.000m, 90.900m, 9.580m),
+            P(Qr, Landscape, 2.200m, 87.100m, 6.770m),
         };
 
         static Position P(string type, string orientation, decimal x, decimal y, decimal w) =>
@@ -107,7 +117,7 @@ namespace DMS.Services
                 Position p = Pick(stampType, pageWidth, pageHeight, pageNo);
 
                 double usable = Math.Max(1, pageWidth - 2 * SafeMarginPt);
-                double width = Clamp((double)p.WIDTH_PCT / 100 * pageWidth, Math.Min(MinWidthPt, usable), Math.Min(MaxWidthPt, usable));
+                double width = Clamp((double)p.WIDTH_PCT / 100 * pageWidth, Math.Min(MinWidthOf(stampType), usable), Math.Min(MaxWidthOf(stampType), usable));
                 double height = width * aspect;
                 double block = height + (noteLines > 0 ? NoteGapPt + noteLines * NoteLineHeightPt : 0);
 

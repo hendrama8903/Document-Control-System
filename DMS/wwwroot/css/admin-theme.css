@@ -1601,6 +1601,12 @@ body.adm-body {
     min-height: 28px;
 }
 
+/* Rows per page box of the compact pager. DevExtreme sets an inline width from the largest
+   number in the list and ignores "All", which cut the value off ("2.."). */
+.dx-pager .dx-page-sizes .dx-selectbox {
+    width: 84px !important;
+}
+
 /* Judul kolom yang panjang tadinya selalu terpotong "..." meski
    wordWrapEnabled grid di-set false (sengaja - biar isi data tetap 1 baris).
    DevExtreme menandai grid dengan class .dx-datagrid-nowrap saat itu dan
@@ -3015,3 +3021,8 @@ body.adm-body {
 .dms-file-word { color: #2B579A; }
 .dms-file-image { color: #6C3FB5; }
 .dms-file-other { color: #98A2B3; }
+
+/* Profile: first login with a temporary password (2026-11-26) */
+.up-must-change { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 14px; padding: 11px 14px; border-radius: 10px; background: #FFFAEB; border: 1px solid #FEDF89; color: #93370D; font-size: 13px; line-height: 1.5; }
+.up-must-change i { margin-top: 3px; color: #DC6803; }
+.up-must-change b { color: #7A2E0E; }

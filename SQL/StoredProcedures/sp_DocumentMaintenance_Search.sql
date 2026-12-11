@@ -98,7 +98,11 @@ BEGIN
 											FROM TB_R_CTRL_DOCUMENT CTRL
 											LEFT JOIN TB_M_SYSTEM CSYS
 												ON CSYS.SYSTEM_TYPE = ''DOC_CTRL_STATUS'' AND CSYS.SYSTEM_CODE = CTRL.STATUS
-											WHERE CTRL.DOCUMENT_CODE = S.DOCUMENT_CODE
+											-- the registration of THIS revision (2026-12-09): matched by document number
+											-- only, Rev. 1 waiting for approval showed the Rejected registration of Rev. 0.
+											-- Old rows without a transaction id fall back to number + revision.
+											WHERE (CTRL.DOCUMENT_TRANSACTION_ID = S.DOCUMENT_TRANSACTION_ID
+												OR (CTRL.DOCUMENT_TRANSACTION_ID IS NULL AND CTRL.DOCUMENT_CODE = S.DOCUMENT_CODE AND CTRL.REVISION = S.REVISION))
 											AND ISNULL(CTRL.DELETE_FLAG, 0) = 0
 											ORDER BY CTRL.DOCUMENT_CTRL_ID DESC
 										), '''') P4D_STATUS_VAL,

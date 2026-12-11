@@ -13,6 +13,31 @@ AS
 BEGIN TRY
 	SET NOCOUNT ON;
 
+	-- Concurrency (2026-11-21): lock the approval header first. Every approve, reject and reassign
+	-- of this approval takes this lock (UPDLOCK + HOLDLOCK, kept until the caller's transaction
+	-- ends), so two clicks, or the approver and the alternate at the same moment, are handled one
+	-- after the other and the second sees the result of the first. Before, both passed the
+	-- "still pending" check below and both went through (double signature and e-mail; an approve
+	-- and a reject together left the header and the steps disagreeing). The step must also be the
+	-- one the approval is waiting on and the approval still in progress: a stale page could act on
+	-- a later step, or on a step of an approval that was already rejected.
+	DECLARE @H_STATUS CHAR(1), @H_SEQ INT;
+	SELECT @H_STATUS = [APPROVAL_STATUS], @H_SEQ = [CURRENT_SEQ]
+	FROM [dbo].[TB_R_APPROVAL_H] WITH (UPDLOCK, HOLDLOCK)
+	WHERE [APPROVAL_ID] = @APPROVAL_ID;
+
+	IF @H_STATUS IS NULL
+	BEGIN
+		SET @RETURN_MSG = 'ERROR: Approval data not found.';
+		RETURN 0;
+	END
+
+	IF @H_STATUS <> '0' OR ISNULL(@H_SEQ, -1) <> @WORKFLOW_SEQ
+	BEGIN
+		SET @RETURN_MSG = 'ERROR: This approval step is no longer waiting for action - it may already be done by another user. Please refresh.';
+		RETURN 0;
+	END
+
 	-- Either-of-two step (Management System P4, 2026-11-20): the alternate may act instead; the two
 	-- swap first, so the step carries who actually approved (signature, print, history).
 	UPDATE [dbo].[TB_R_APPROVAL_D]
@@ -40,6 +65,13 @@ BEGIN TRY
 	WHERE [APPROVAL_ID] = @APPROVAL_ID
 		AND	[WORKFLOW_SEQ] = @WORKFLOW_SEQ
 		AND	[APPROVER] = @APPROVER
+		AND	[STATUS] = '0'
+
+	IF @@ROWCOUNT = 0
+	BEGIN
+		SET @RETURN_MSG = 'ERROR: This approval step was just processed by another user. Please refresh.';
+		RETURN 0;
+	END
 
 	-- Check If Last Seq
 	DECLARE @MAX_SEQ INT

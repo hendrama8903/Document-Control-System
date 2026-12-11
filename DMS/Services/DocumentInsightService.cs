@@ -131,9 +131,11 @@ namespace DMS.Services
                         result.Notes.Add($"This file also refers to {list}.");
                 }
 
-                // 3. Judul dokumen
+                // 3. Judul dokumen. Skipped when the file has the DCS_F_DOCUMENT_TRANSACTION_NAME marker:
+                // DMS writes the title from the form into that cell, so the uploaded file still holds the
+                // template's placeholder and the note always showed, confusing users (Hendra 2026-11-25).
                 string normalizedTitle = Regex.Replace(title ?? "", @"\s+", " ").Trim();
-                if (normalizedTitle.Length >= 8)
+                if (normalizedTitle.Length >= 8 && !TemplateMarkerService.FileHasMarker(tmp, "F_DOCUMENT_TRANSACTION_NAME"))
                 {
                     string normalizedText = Regex.Replace(text, @"\s+", " ");
                     if (!normalizedText.Contains(normalizedTitle, StringComparison.OrdinalIgnoreCase))

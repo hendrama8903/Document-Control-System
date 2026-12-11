@@ -62,3 +62,14 @@ body.dms-dv-lock { overflow: hidden; }
 }
 /* never print the viewer with the page behind it */
 @media print { .dms-dv { display: none !important; } }
+
+/* second header line (2026-11-26): status and copy badges, then date · department · system */
+.dms-dv-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.dms-dv-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 17px; background: rgba(255,255,255,.18); color: #fff; }
+.dms-dv-chip.is-ok { background: #ECFDF3; color: #027A48; }
+.dms-dv-chip.is-wait { background: #FFFAEB; color: #B54708; }
+.dms-dv-chip.is-bad { background: #FEF3F2; color: #B42318; }
+.dms-dv-chip.is-old { background: #F2F4F7; color: #475467; }
+.dms-dv-chip.is-copy { background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.35); }
+.dms-dv-facts { font-size: 11.5px; color: rgba(255,255,255,.85); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 640px) { .dms-dv-facts { display: none; } }

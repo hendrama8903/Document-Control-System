@@ -192,20 +192,14 @@ $(document).ready(function () {
     });
 });
 
-// ---------- one place that filters the grid: open folder / binder AND Needs Action chip ----------
+// ---------- one place that filters the grid: open folder AND Needs Action chip ----------
 // grid.filter(expr) replaces the previous expression, so the two criteria are combined here
 // instead of each caller setting its own (column header filters and search stay separate).
-var gBinderDocCodes = null; // document codes with a copy in the open controlled copy binder
-
 function dcdApplyGridFilter() {
     var grid = $("#datagrid").dxDataGrid("instance");
     var parts = [];
 
-    var folder = gSelectedFolderId != null ? dcdGetFolderById(gSelectedFolderId) : null;
-    if (folder && folder.FOLDER_TYPE === "COPY") {
-        // a controlled copy binder holds copies: list the documents it has a copy of
-        parts.push([function (row) { return !!gBinderDocCodes && gBinderDocCodes[row.DOCUMENT_CODE] === true; }, "=", true]);
-    } else if (gSelectedFolderId != null) {
+    if (gSelectedFolderId != null) {
         parts.push(["FOLDER_ID", "=", gSelectedFolderId]);
     }
 
@@ -355,90 +349,97 @@ function dcdOpenRowActionMenu($btn, row) {
 
 // Purpose decides the stamp: MASTER (archive), CONTROLLED COPY (numbered per revision,
 // recipient required) or UNCONTROLLED COPY (reference / audit / external).
+// 2026-11-26: own dialog (was a generic MessageBox): the purposes as cards, the recipient
+// only for a controlled copy, the error next to the field.
 function dcdExportPdf(row) {
-    // Controlled copy binders (2026-11-15): a controlled copy can be filed in one right away,
-    // its holder department is then the recipient unless another one is typed. Offered only
-    // once a controlled copy binder exists. Opened from inside such a binder, the dialog
-    // starts on a controlled copy for that binder.
-    var copyBinders = gAllFolders.filter(function (f) { return f.FOLDER_TYPE === "COPY"; });
-    var openBinder = gSelectedFolderId != null ? dcdGetFolderById(gSelectedFolderId) : null;
-    if (openBinder && openBinder.FOLDER_TYPE !== "COPY") { openBinder = null; }
+    var PURPOSES = [
+        { id: "UNCONTROLLED", icon: "fa-eye", title: "Uncontrolled copy", desc: "Reference, audit or external. Not kept up to date." },
+        { id: "CONTROLLED", icon: "fa-hashtag", title: "Controlled copy", desc: "For distribution. Numbered and recorded in the Copy Register." },
+        { id: "MASTER", icon: "fa-archive", title: "Master", desc: "The archive copy kept by Document Control." }
+    ];
 
-    var inputs = {
-        purpose: {
-            type: "select",
-            label: "Purpose",
-            title: "Choose a purpose",
-            options: {
-                "UNCONTROLLED": "Reference / audit / external - UNCONTROLLED COPY",
-                "CONTROLLED": "Distribution - CONTROLLED COPY (numbered)",
-                "MASTER": "Archive - MASTER"
-            },
-            defaultValue: openBinder ? "CONTROLLED" : "UNCONTROLLED"
-        }
-    };
-    if (copyBinders.length > 0) {
-        var binderOptions = { "none": "Not filed in a binder" };
-        copyBinders.forEach(function (f) {
-            binderOptions["b" + f.FOLDER_ID] = confirmText((f.FOLDER_CODE || f.FOLDER_NAME) + " - " + (f.DEPARTMENT_CODE || "") + (f.FOLDER_CODE ? " (" + f.FOLDER_NAME + ")" : ""));
-        });
-        inputs.binder = {
-            type: "select",
-            label: "Binder (Controlled Copy only)",
-            title: "Choose a binder",
-            options: binderOptions,
-            defaultValue: openBinder ? "b" + openBinder.FOLDER_ID : "none"
-        };
+    var esc = function (v) { return $("<div>").text(v == null ? "" : String(v)).html(); };
+    var $ov = $(
+        '<div class="xp-overlay" role="dialog" aria-modal="true" aria-labelledby="xpTitle">' +
+          '<div class="xp-box">' +
+            '<div class="xp-head">' +
+              '<div class="xp-head-icon"><i class="fa fa-file-pdf-o"></i></div>' +
+              '<div class="xp-head-text">' +
+                '<div class="xp-title" id="xpTitle">Download PDF</div>' +
+                '<div class="xp-sub"><b>' + esc(row.DOCUMENT_CODE || "") + '</b>' +
+                  '<span class="xp-rev">Rev. ' + esc(row.REVISION != null ? row.REVISION : 0) + '</span>' +
+                  (row.DOCUMENT_NAME ? '<span class="xp-name">' + esc(row.DOCUMENT_NAME) + '</span>' : '') + '</div>' +
+              '</div>' +
+              '<button type="button" class="xp-close" aria-label="Close"><i class="fa fa-times"></i></button>' +
+            '</div>' +
+            '<div class="xp-body">' +
+              '<div class="xp-label">Purpose</div>' +
+              '<div class="xp-purposes" role="radiogroup">' +
+                PURPOSES.map(function (p) {
+                    return '<label class="xp-purpose" data-purpose="' + p.id + '">' +
+                        '<input type="radio" name="xpPurpose" value="' + p.id + '" />' +
+                        '<span class="xp-purpose-icon"><i class="fa ' + p.icon + '"></i></span>' +
+                        '<span class="xp-purpose-text"><b>' + p.title + '</b><span>' + p.desc + '</span></span>' +
+                        '</label>';
+                }).join("") +
+              '</div>' +
+              '<div class="xp-controlled">' +
+                '<div class="xp-field"><label class="xp-label" for="xpRecipient">Recipient <span class="xp-req" id="xpRecipientReq">*</span></label>' +
+                  '<input type="text" id="xpRecipient" class="xp-input" maxlength="200" placeholder="Department or person" />' +
+                  '<div class="xp-error" id="xpRecipientError"></div></div>' +
+              '</div>' +
+              '<div class="xp-field"><label class="xp-label" for="xpNotes">Notes <span class="xp-opt">(optional)</span></label>' +
+                '<input type="text" id="xpNotes" class="xp-input" maxlength="500" placeholder="e.g. for the ISO audit 2026" /></div>' +
+            '</div>' +
+            '<div class="xp-foot">' +
+              '<button type="button" class="btn dp-btn dp-btn-outline xp-cancel">Cancel</button>' +
+              '<button type="button" class="btn dp-btn dp-btn-primary xp-ok"><i class="fa fa-download"></i> Download</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>').appendTo("body");
+
+    function purpose() { return $ov.find("input[name=xpPurpose]:checked").val(); }
+
+    function refresh() {
+        var p = purpose();
+        $ov.find(".xp-purpose").each(function () { $(this).toggleClass("is-on", $(this).data("purpose") === p); });
+        $ov.find(".xp-controlled").toggle(p === "CONTROLLED");
+        $ov.find("#xpRecipientError").text("");
+        $ov.find("#xpRecipient").removeClass("is-invalid");
     }
-    inputs.recipient = {
-        type: "text",
-        label: copyBinders.length > 0 ? "Recipient (Controlled Copy; empty = holder of the binder)" : "Recipient (required for Controlled Copy)",
-        title: "Department or person",
-        maxlength: 200
-    };
-    inputs.notes = {
-        type: "text",
-        label: "Notes",
-        title: "Optional",
-        maxlength: 500
-    };
 
-    function chosenBinder(data) {
-        return data.purpose === "CONTROLLED" && data.binder && data.binder !== "none" ? String(data.binder).substring(1) : "";
+    function close() {
+        $(document).off("keydown.xp");
+        $ov.remove();
     }
 
-    $.MessageBox({
-        title: "Download PDF",
-        message: confirmText(row.DOCUMENT_CODE || row.DOCUMENT_NAME || "") + " (Rev. " + (row.REVISION != null ? row.REVISION : 0) + ")",
-        input: inputs,
-        buttonDone: "Download",
-        buttonFail: "Cancel",
-        customClass: "msg-confirm",
-        filterDone: function (data) {
-            if (!data.purpose) return "Choose a purpose.";
-            if (data.purpose === "CONTROLLED" && !$.trim(data.recipient) && !chosenBinder(data)) {
-                return copyBinders.length > 0
-                    ? "Choose the binder the controlled copy goes into, or enter its recipient."
-                    : "Enter the recipient of the controlled copy.";
-            }
+    $ov.find("input[name=xpPurpose][value=UNCONTROLLED]").prop("checked", true);
+    refresh();
+
+    $ov.on("change", "input[name=xpPurpose]", refresh);
+    $ov.on("input", "#xpRecipient", function () { $(this).removeClass("is-invalid"); $ov.find("#xpRecipientError").text(""); });
+    $ov.on("click", ".xp-close, .xp-cancel", close);
+    $ov.on("mousedown", function (e) { if (e.target === this) close(); });
+    $(document).on("keydown.xp", function (e) { if (e.key === "Escape") close(); });
+
+    $ov.on("click", ".xp-ok", function () {
+        var p = purpose(), recipient = $.trim($ov.find("#xpRecipient").val() || "");
+        if (p === "CONTROLLED" && !recipient) {
+            $ov.find("#xpRecipient").addClass("is-invalid").trigger("focus");
+            $ov.find("#xpRecipientError").text("Enter the recipient of the controlled copy.");
+            return;
         }
-    }).done(function (data) {
+
         var $form = $('<form method="post" target="_blank"></form>').attr("action", documentControlDashboardConfig.urls.exportPdf);
         $('<input type="hidden" name="documentTransactionId">').val(row.DOCUMENT_TRANSACTION_ID).appendTo($form);
-        $('<input type="hidden" name="purpose">').val(data.purpose).appendTo($form);
-        $('<input type="hidden" name="recipient">').val($.trim(data.recipient || "")).appendTo($form);
-        $('<input type="hidden" name="notes">').val($.trim(data.notes || "")).appendTo($form);
-        if (chosenBinder(data)) { $('<input type="hidden" name="binderId">').val(chosenBinder(data)).appendTo($form); }
+        $('<input type="hidden" name="purpose">').val(p).appendTo($form);
+        $('<input type="hidden" name="recipient">').val(p === "CONTROLLED" ? recipient : "").appendTo($form);
+        $('<input type="hidden" name="notes">').val($.trim($ov.find("#xpNotes").val() || "")).appendTo($form);
         $form.appendTo("body").trigger("submit").remove();
-
-        // The copy is numbered while the PDF is built in the other tab: refresh the binder
-        // counts and the register shortly after.
-        if (data.purpose === "CONTROLLED") {
-            setTimeout(function () {
-                loadFolderTree(function () { dcdRefreshOpenBinder(); });
-            }, 4000);
-        }
+        close();
     });
+
+    setTimeout(function () { $ov.addClass("open"); $ov.find("input[name=xpPurpose]:checked").trigger("focus"); }, 0);
 }
 
 // ---------- folder breadcrumb/title + grid filter (request Hendra 2026-08-28) ----------
@@ -454,13 +455,9 @@ function dcdApplyFolderFilter(folderId) {
     // (AND) with any other active column filters - filter(null) clears just this
     // criterion, leaving other filters (e.g. the DOCUMENT_CODE deep-link one below,
     // or user header filters) untouched.
-    // 2026-11-15: the expression itself is built in dcdApplyGridFilter() (folder / binder
-    // AND Needs Action chip). A controlled copy binder first loads which documents it has
-    // a copy of; until then the list is empty rather than wrong.
-    gBinderDocCodes = null;
+    // 2026-11-15: the expression itself is built in dcdApplyGridFilter() (folder AND
+    // Needs Action chip).
     dcdApplyGridFilter();
-    dcdRenderBinderHeader();
-    dcdRefreshOpenBinder();
 
     // Breadcrumb only shown for a nested folder (depth > 1) - the title below
     // already names the current folder, so a 1-item breadcrumb would just repeat
@@ -480,235 +477,7 @@ function dcdApplyFolderFilter(folderId) {
     }
 }
 
-// ---------- Binders (bantex, request Hendra 2026-11-15) ----------
-// Bar under the folder title: what kind of binder the open folder is, its label code,
-// holder and location, with Binder Index and Binder Details. See folder-tree.js for the
-// tree side and SQL/DocumentBinder_Migration.sql for the data.
-function dcdOpenFolder() {
-    return gSelectedFolderId != null ? dcdGetFolderById(gSelectedFolderId) : null;
-}
-
-function dcdRenderBinderHeader() {
-    var folder = dcdOpenFolder();
-    var $bar = $("#dcdBinderBar");
-    if (!folder) { $bar.hide(); return; }
-
-    var $meta = $("#dcdBinderMeta").empty();
-    var isCopy = folder.FOLDER_TYPE === "COPY";
-
-    $('<span class="dms-pill"></span>')
-        .addClass(isCopy ? "dms-pill-primary" : (folder.FOLDER_TYPE === "MASTER" ? "dms-pill-success" : "dms-pill-default"))
-        .html('<i class="fa ' + dcdFolderIconClass(folder) + '"></i> ')
-        .append(document.createTextNode(dcdBinderTypeLabel(folder)))
-        .appendTo($meta);
-
-    function item(label, value) {
-        if (!value) return;
-        $('<span class="dcd-binder-item"></span>').append($("<b></b>").text(label)).append(document.createTextNode(" " + value)).appendTo($meta);
-    }
-    item("Code", folder.FOLDER_CODE);
-    item("Holder", dcdBinderHolder(folder));
-    item("Location", folder.LOCATION);
-    if (isCopy) {
-        item("Copies", String(folder.COPY_COUNT || 0));
-        if (folder.OBSOLETE_COPY_COUNT > 0) {
-            $('<span class="dcd-binder-alert"></span>')
-                .html('<i class="fa fa-exclamation-triangle"></i> ')
-                .append(document.createTextNode(folder.OBSOLETE_COPY_COUNT + " obsolete cop" + (folder.OBSOLETE_COPY_COUNT > 1 ? "ies" : "y") + " to withdraw"))
-                .appendTo($meta);
-        }
-    }
-    if (!folder.FOLDER_TYPE) {
-        $('<span class="dcd-binder-hint"></span>').text("Is this a physical binder? Set its type, code and holder in Binder Details.").appendTo($meta);
-    }
-
-    // the copies of a controlled copy binder follow the Copy Register permission
-    $("#btn_binderIndex").toggle(!!folder.FOLDER_TYPE && (!isCopy || documentControlDashboardConfig.canExportPdf));
-    $bar.css("display", "flex");
-}
-
-// Reloads what the open controlled copy binder holds: the grid then lists the documents
-// it has a copy of, and an open Binder Index panel is redrawn.
-function dcdRefreshOpenBinder() {
-    var folder = dcdOpenFolder();
-    dcdRenderBinderHeader();
-    if (!folder || folder.FOLDER_TYPE !== "COPY" || !documentControlDashboardConfig.canExportPdf) {
-        if (folder && $("#binderPanel").hasClass("open")) { bdpLoad(folder); }
-        return;
-    }
-    $.ajax({
-        type: "GET",
-        url: documentControlDashboardConfig.urls.getBinderContents,
-        data: { folderId: folder.FOLDER_ID },
-        cache: false,
-        success: function (result) {
-            if (gSelectedFolderId !== folder.FOLDER_ID) return; // another folder was opened meanwhile
-            var codes = {};
-            ((result.status && result.data) || []).forEach(function (d) { codes[d.DOCUMENT_CODE] = true; });
-            gBinderDocCodes = codes;
-            dcdApplyGridFilter();
-            if ($("#binderPanel").hasClass("open")) { bdpRender(folder, result); }
-        }
-    });
-}
-
-// ---------- Binder Index side panel ----------
-var bdpFolder = null;
-
-function dcdOpenBinderIndex(folder) {
-    bdpFolder = folder;
-    $("#acceptancePanel, #copyRegisterPanel").removeClass("open");
-    $("#bdpTitle").text((folder.FOLDER_CODE ? folder.FOLDER_CODE + " · " : "") + folder.FOLDER_NAME);
-    $("#bdpSummary").empty();
-    $("#bdpBody").html('<div class="crp-empty"><i class="fa fa-spinner fa-spin"></i> Loading...</div>');
-    $("#binderPanel").addClass("open");
-    bdpLoad(folder);
-}
-
-function bdpLoad(folder) {
-    $.ajax({
-        type: "GET",
-        url: documentControlDashboardConfig.urls.getBinderContents,
-        data: { folderId: folder.FOLDER_ID },
-        cache: false,
-        success: function (result) { bdpRender(folder, result); },
-        error: function () { $("#bdpBody").html('<div class="crp-empty">Failed to load the binder</div>'); }
-    });
-}
-
-function bdpRender(folder, result) {
-    bdpFolder = folder;
-    var $body = $("#bdpBody").empty();
-    var $summary = $("#bdpSummary").empty();
-    if (!result.status) {
-        $('<div class="crp-empty"></div>').text(result.message || "Failed to load the binder").appendTo($body);
-        return;
-    }
-
-    var items = result.data || [];
-    var isCopy = folder.FOLDER_TYPE === "COPY";
-    var obsolete = items.filter(function (d) { return d.IS_OBSOLETE; }).length;
-
-    var stats = [{ value: items.length, label: isCopy ? "Copies in the binder" : "Documents in the binder" }];
-    if (isCopy) {
-        stats.push({ value: items.length - obsolete, label: "Current revision" });
-        stats.push({ value: obsolete, label: "Obsolete, to withdraw", alert: obsolete > 0 });
-    }
-    stats.forEach(function (s) {
-        $('<div class="crp-stat"></div>').toggleClass("crp-stat-alert", !!s.alert)
-            .append($('<div class="crp-stat-value"></div>').text(s.value))
-            .append($('<div class="crp-stat-label"></div>').text(s.label))
-            .appendTo($summary);
-    });
-
-    if (items.length === 0) {
-        $body.html(isCopy
-            ? '<div class="crp-empty">No controlled copy is filed in this binder yet.<br/>Use Download PDF &rarr; Distribution and choose this binder, or File in Binder in a Copy Register.</div>'
-            : '<div class="crp-empty">No document is assigned to this binder yet.<br/>Tick documents in the list and use Move to Folder.</div>');
-        return;
-    }
-
-    if (obsolete > 0) {
-        $('<div class="crp-rev-warning"></div>')
-            .html('<i class="fa fa-exclamation-triangle"></i> ')
-            .append(document.createTextNode(obsolete + " cop" + (obsolete > 1 ? "ies" : "y") + " of a superseded revision still in this binder. Replace with the current revision, then mark the old copy as withdrawn."))
-            .appendTo($body);
-    }
-
-    // obsolete copies first: they are the work to do
-    items.slice().sort(function (a, b) { return (b.IS_OBSOLETE ? 1 : 0) - (a.IS_OBSOLETE ? 1 : 0); })
-        .forEach(function (d) { bdpCard(d, isCopy).appendTo($body); });
-}
-
-function bdpCard(d, isCopy) {
-    var $card = $('<div class="crp-card"></div>');
-    var $top = $('<div class="crp-card-top"></div>').appendTo($card);
-    $('<span class="crp-copy-no"></span>').text(d.DOCUMENT_CODE || "-").appendTo($top);
-
-    if (isCopy) {
-        $('<span class="crp-pill"></span>')
-            .addClass(d.IS_OBSOLETE ? "crp-pill-danger" : "crp-pill-success")
-            .text(d.IS_OBSOLETE ? "Obsolete" : "Current")
-            .appendTo($top);
-        $('<button type="button" class="crp-withdraw-btn"><i class="fa fa-undo"></i> Withdraw</button>')
-            .on("click", function () { crpWithdraw(d, bdpAfterChange); })
-            .appendTo($top);
-    }
-
-    if (d.DOCUMENT_NAME) { $('<div class="crp-line"></div>').text(d.DOCUMENT_NAME).appendTo($card); }
-
-    var rev = "Rev. " + (d.REVISION != null ? d.REVISION : 0);
-    if (isCopy) {
-        $('<div class="crp-line"></div>').append($("<b></b>").text(rev + " · Copy No. " + ("0" + d.COPY_NO).slice(-2))).appendTo($card);
-        if (d.IS_OBSOLETE) {
-            $('<div class="crp-line crp-obsolete-note"></div>')
-                .text(d.CURRENT_REVISION != null ? "Replace with Rev. " + d.CURRENT_REVISION : "The document is no longer effective: withdraw this copy")
-                .appendTo($card);
-        }
-        $('<div class="crp-line crp-muted"></div>').text("To " + (d.RECIPIENT || "-") + " · issued " + crpFormatDate(d.ISSUED_DT)).appendTo($card);
-        $('<button type="button" class="crp-link-btn"><i class="fa fa-exchange"></i> Move to Another Binder</button>')
-            .on("click", function (e) { e.stopPropagation(); dcdFileCopyInBinder(d, $(this), bdpAfterChange); })
-            .appendTo($card);
-    } else {
-        $('<div class="crp-line crp-muted"></div>').text(rev + (d.ISSUED_DT ? " · effective " + moment(d.ISSUED_DT).format("DD MMM YYYY") : "")).appendTo($card);
-    }
-    return $card;
-}
-
-// after a copy was withdrawn or moved: binder counts in the tree, then the open binder
-function bdpAfterChange() {
-    loadFolderTree(function () {
-        var folder = bdpFolder ? dcdGetFolderById(bdpFolder.FOLDER_ID) : null;
-        if (folder && dcdOpenFolder() !== folder) { bdpLoad(folder); }
-        dcdRefreshOpenBinder();
-    });
-    $("#datagrid").dxDataGrid("instance").refresh();
-}
-
-// Pick a controlled copy binder for one copy (Copy Register and Binder Index).
-function dcdFileCopyInBinder(copy, $anchor, afterDone) {
-    dcdOpenFolderPicker($anchor, function (folderId) {
-        $.ajax({
-            type: "POST",
-            url: documentControlDashboardConfig.urls.assignCopyToBinder,
-            data: { exportId: copy.EXPORT_ID, folderId: folderId },
-            success: function (result) {
-                if (result.status) { showSuccessMesgGrowl(result.message); } else { showErrorMesgGrowl(result.message); }
-                afterDone();
-            },
-            error: function () { showErrorMesgGrowl("Failed to file the copy"); }
-        });
-    }, true);
-}
-
 $(document).ready(function () {
-    $("#btn_binderIndex").on("click", function (e) {
-        e.stopPropagation(); // or the outside-click handler below closes the panel again
-        var folder = dcdOpenFolder();
-        if (folder) { dcdOpenBinderIndex(folder); }
-    });
-
-    $("#btn_binderDetails").on("click", function () {
-        var folder = dcdOpenFolder();
-        if (folder) { dcdOpenBinderDetails(folder); }
-    });
-
-    $("#btn_printBinderIndex").on("click", function () {
-        if (bdpFolder) { window.open(documentControlDashboardConfig.urls.binderIndex + "?folderId=" + bdpFolder.FOLDER_ID, "_blank"); }
-    });
-
-    $("#btn_closeBinderPanel").on("click", function () {
-        $("#binderPanel").removeClass("open");
-    });
-
-    // Outside click closes the panel, except clicks in its dialogs and the binder picker.
-    $(document).on("click", function (e) {
-        if ($("#binderPanel").hasClass("open")
-            && !$(e.target).closest("#binderPanel, .messagebox, .messagebox_overlay, .dcd-folder-picker").length) {
-            $("#binderPanel").removeClass("open");
-        }
-    });
-
     dcdRenderActionChips();
     dcdLoadActionItems();
 });
@@ -825,7 +594,6 @@ $(document).ready(function () {
                 fixed: true,
                 fixedPosition: "left",
                 cellTemplate: function (container, options) {
-                    $("<i>").addClass("fa dms-file-icon " + dmsFileIconClass(options.data.FILE_PATH)).appendTo(container);
                     $("<span>").addClass("dcd-doc-link").text(options.data.DOCUMENT_CODE)
                         .on("click", function () { dcdOpenDocument(options.data); })
                         .appendTo(container);
@@ -917,7 +685,11 @@ $(document).ready(function () {
                     // untuk membuka panel detail Acceptance (sidebar), biar tidak
                     // cuma mengandalkan cursor:pointer yang gampang tidak disadari
                     // user (request Hendra 2026-08-15).
-                    container.css({ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", cursor: "pointer" });
+                    // Flex on an inner box, not on the <td>: a flex <td> stops being a table cell, so it no
+                    // longer stretched to the row height and showed a white strip under the row's
+                    // hover/selection colour (Hendra 2026-11-25).
+                    container.css({ cursor: "pointer" });
+                    var $box = $("<div>").css({ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px" }).appendTo(container);
 
                     var $wrap = $("<div>").css({ lineHeight: 1.3 });
 
@@ -960,8 +732,8 @@ $(document).ready(function () {
                         dcdOpenAcceptanceDetail(row);
                     });
 
-                    $wrap.appendTo(container);
-                    $("<i>").addClass("fa fa-chevron-circle-right dcd-acc-chevron").attr("title", "Click for detail").appendTo(container);
+                    $wrap.appendTo($box);
+                    $("<i>").addClass("fa fa-chevron-circle-right dcd-acc-chevron").attr("title", "Click for detail").appendTo($box);
                 }
             },
             {
@@ -1168,8 +940,8 @@ function buildAcceptanceDetailGrid() {
         searchPanel: { visible: true, width: 300, placeholder: "Search department..." },
         groupPanel: { visible: false },
         grouping: { autoExpandAll: true },
-        paging: { pageSize: 20 },
-        pager: { visible: true, displayMode: "compact", showInfo: true },
+        paging: { pageSize: 25 },
+        pager: { visible: true, displayMode: "compact", showPageSizeSelector: true, allowedPageSizes: DMS_PAGE_SIZES, showInfo: true },
         noDataText: "No distribution target for this document yet.",
         columns: [
             {
@@ -1321,16 +1093,6 @@ function crpCard(d) {
     }
 
     $('<div class="crp-line"></div>').append("<b>To:</b> ").append(document.createTextNode(d.RECIPIENT || "-")).appendTo($card);
-    // Binder the copy is filed in (2026-11-15)
-    if (d.FOLDER_ID || !withdrawn) {
-        var binder = d.FOLDER_ID ? (d.BINDER_CODE || d.BINDER_NAME || "-") + (d.BINDER_CODE && d.BINDER_NAME ? " · " + d.BINDER_NAME : "") : "Not filed in a binder";
-        var $binder = $('<div class="crp-line"></div>').append("<b>Binder:</b> ").append(document.createTextNode(binder)).appendTo($card);
-        if (!withdrawn) {
-            $('<button type="button" class="crp-link-btn"><i class="fa fa-book"></i> ' + (d.FOLDER_ID ? "Move" : "File in Binder") + '</button>')
-                .on("click", function (e) { e.stopPropagation(); dcdFileCopyInBinder(d, $(this), crpAfterChange); })
-                .appendTo($binder);
-        }
-    }
     $('<div class="crp-line crp-muted"></div>').text("Issued by " + (d.CREATED_BY || "-") + " on " + crpFormatDate(d.CREATED_DT)).appendTo($card);
     if (d.NOTES) $('<div class="crp-line crp-muted"></div>').text("Note: " + d.NOTES).appendTo($card);
     if (withdrawn) {
@@ -1341,15 +1103,13 @@ function crpCard(d) {
     return $card;
 }
 
-// after a copy was withdrawn or filed: the register, the binder counts and the obsolete
-// flags of the document list
+// after a copy was withdrawn: the register and the obsolete flags of the document list
 function crpAfterChange() {
     crpLoad();
-    loadFolderTree(function () { dcdRefreshOpenBinder(); });
     $("#datagrid").dxDataGrid("instance").refresh();
 }
 
-// afterDone: what to reload - the Copy Register or the Binder Index, whichever asked.
+// afterDone: what to reload after the withdraw.
 function crpWithdraw(d, afterDone) {
     $.MessageBox({
         title: "Withdraw Copy",
@@ -1387,10 +1147,10 @@ $(document).ready(function () {
 
     $("#crpShowWithdrawn").on("change", crpRender);
 
-    // Outside click closes the panel, except clicks in the Withdraw dialog and the binder picker.
+    // Outside click closes the panel, except clicks in the Withdraw dialog.
     $(document).on("click", function (e) {
         if ($("#copyRegisterPanel").hasClass("open")
-            && !$(e.target).closest("#copyRegisterPanel, .messagebox, .messagebox_overlay, .dcd-folder-picker").length) {
+            && !$(e.target).closest("#copyRegisterPanel, .messagebox, .messagebox_overlay").length) {
             $("#copyRegisterPanel").removeClass("open");
         }
     });

@@ -54,14 +54,9 @@ namespace DMS.Controllers
         {
             try
             {
-                string cacheDir = Path.Combine(DMS.Services.UploadPath.Root, "Upload", "ATTACHMENT", "DOCUMENT_TEMP");
-                if (Directory.Exists(cacheDir))
-                {
-                    foreach (string file in Directory.GetFiles(cacheDir, "TEMP_*"))
-                    {
-                        System.IO.File.Delete(file);
-                    }
-                }
+                // the shared caches only, each under its lock; the per-request copies being viewed
+                // right now stay (PreviewFileService, 2026-11-21)
+                DMS.Services.PreviewFileService.DeleteAllCaches();
             }
             catch
             {
@@ -94,6 +89,13 @@ namespace DMS.Controllers
             ViewData["Restore"] = HttpContext.Session.GetString("functionList").Contains("USER-RESTORE");
 
             ViewData["Title"] = "User Management";
+
+            // New User form (2026-11-26): what each role may do, and whether an uploaded
+            // signature is used at all (only with the UPLOAD signing method).
+            try { ViewData["RoleDescriptions"] = Services.UserAccountService.RoleDescriptions(db); }
+            catch { ViewData["RoleDescriptions"] = new Dictionary<string, string>(); }
+            try { ViewData["SignatureMethod"] = Services.SignatureService.ActiveMethod(db); }
+            catch { ViewData["SignatureMethod"] = ""; }
 
             return View();
         }
@@ -145,6 +147,7 @@ namespace DMS.Controllers
             try
             {
                 User result = userRepo.GetByKey(data, db);
+                if (result != null) result.DOCUMENT_NAME = Services.UserDocumentName.Get(db, result.USERNAME);
                 return Json(new { status = true, data = result });
             }
             catch (Exception ex)
@@ -166,6 +169,8 @@ namespace DMS.Controllers
                 int pageNumber = skip / pageSize + 1;
 
                 var userData = userRepo.SearchAll(data, db, pageNumber, pageSize);
+                HashSet<string> emailOff = Services.NotificationRecipientService.EmailOffUsernames(db);
+                foreach (UserListItem item in userData) item.EMAIL_ENABLED = !emailOff.Contains(item.USERNAME);
                 var dataCount = userRepo.SearchAll(data, db, null, null).Count;
                 var jsonData = new { draw = draw, recordsFiltered = dataCount, recordsTotal = dataCount, data = userData };
                 return Ok(jsonData);
@@ -180,11 +185,12 @@ namespace DMS.Controllers
         public IActionResult DownloadExcel()
         {
             IList<UserListItem> listData = userRepo.SearchAll(new User(), db, null, null);
+            HashSet<string> emailOff = Services.NotificationRecipientService.EmailOffUsernames(db);
 
             IWorkbook workbook = new XSSFWorkbook();
             ISheet sheet = workbook.CreateSheet("Users");
 
-            string[] headers = { "No", "Username", "Employee ID", "Full Name", "Email", "Phone", "Department", "Role", "Login Type", "Status" };
+            string[] headers = { "No", "Username", "Employee ID", "Full Name", "Email", "Phone", "Department", "Role", "Login Type", "Status", "Email Notification" };
 
             IRow headerRow = sheet.CreateRow(0);
             for (int col = 0; col < headers.Length; col++)
@@ -207,6 +213,7 @@ namespace DMS.Controllers
                 row.CreateCell(7).SetCellValue(item.ROLE_NAME);
                 row.CreateCell(8).SetCellValue(item.AD_USER == "1" ? "AD" : "Local");
                 row.CreateCell(9).SetCellValue(item.DELETE_FLAG == "1" ? "Inactive" : "Active");
+                row.CreateCell(10).SetCellValue(emailOff.Contains(item.USERNAME) ? "Off" : "On");
 
                 rowIndex++;
                 no++;
@@ -267,6 +274,63 @@ namespace DMS.Controllers
             string folderName = "/Upload/";
             string webRootPath = Environment.WebRootPath;
 
+            // A name pasted from Excel can carry a tab or stray spaces; a trailing tab kept the
+            // approver's name from printing on the approval sheet (2026-11-25).
+            if (data != null) data.FULL_NAME = Services.TemplateMarkerService.CleanText(data.FULL_NAME);
+            string documentName = Services.TemplateMarkerService.CleanText(Request.Form["DOCUMENT_NAME"].FirstOrDefault());
+            if (documentName != null && documentName.Length > Services.UserDocumentName.MaxLength)
+            {
+                return Json(new { status = false, message = $"Name on Documents can be at most {Services.UserDocumentName.MaxLength} characters." });
+            }
+
+            // New User redesign (2026-11-26): checks that used to fail one by one inside the SPs,
+            // plus the ones the SPs never made (Reg No in use, password rules, the position).
+            bool isAdd = string.Equals(screenMode, "ADD", StringComparison.OrdinalIgnoreCase);
+            bool isAdUser = data?.AD_USER == "1";
+            // New User: the position is required. Edit User (2026-11-27): saved when one is chosen.
+            bool sendsPosition = Request.Form.ContainsKey("POSITION_ID") && DenyWithoutFunction("USER-POSITION") == null
+                && (isAdd || !string.IsNullOrWhiteSpace(Request.Form["POSITION_ID"].FirstOrDefault()));
+            bool mustChange = Request.Form["MUST_CHANGE_PASSWORD"].FirstOrDefault() == "1";
+            string resetPassword = Request.Form["RESET_PASSWORD"].FirstOrDefault();
+            if (data != null)
+            {
+                data.USERNAME = data.USERNAME?.Trim();
+                data.REG_NO = data.REG_NO?.Trim();
+                data.EMAIL = data.EMAIL?.Trim();
+
+                string taken = (isAdd ? Services.UserAccountService.Taken(db, "USERNAME", data.USERNAME, null) : null)
+                    ?? Services.UserAccountService.Taken(db, "REG_NO", data.REG_NO, isAdd ? null : data.USERNAME);
+                if (taken != null)
+                {
+                    return Json(new { status = false, message = taken });
+                }
+
+                if (isAdd && !isAdUser && data.PASSWORD != null)
+                {
+                    string weak = Services.UserAccountService.CheckPassword(data.PASSWORD);
+                    if (weak != null) return Json(new { status = false, message = weak });
+                }
+                if (!isAdd && data.PASSWORD != null && !isAdUser)
+                {
+                    string weak = Services.UserAccountService.CheckPassword(data.PASSWORD);
+                    if (weak != null) return Json(new { status = false, message = weak });
+                }
+                if (!string.IsNullOrEmpty(resetPassword))
+                {
+                    if (isAdd || isAdUser || DenyWithoutFunction("USER-EDIT") != null
+                        || string.Equals(data.USERNAME, GetLoginUsername(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Json(new { status = false, message = "Use Change Password on your profile to change your own password." });
+                    }
+                    string weak = Services.UserAccountService.CheckPassword(resetPassword);
+                    if (weak != null) return Json(new { status = false, message = weak });
+                }
+                if (sendsPosition && string.IsNullOrWhiteSpace(Request.Form["POSITION_ID"].FirstOrDefault()))
+                {
+                    return Json(new { status = false, message = "Choose the user's position." });
+                }
+            }
+
             try
             {
                 if (Request.Form.Files.Count > 0)
@@ -277,10 +341,6 @@ namespace DMS.Controllers
                     string extension = Path.GetExtension(file.FileName);
                     string path = folderName + mSystem.SYSTEM_VALUE.Trim();
                     string pathSave = DMS.Services.UploadPath.Root + folderName + mSystem.SYSTEM_VALUE.Trim();
-                    //string fileName = data.VIN_NO + '-' + DateTime.Now.ToFileTime() + extension;
-                    string fileName = "User" + '-' + DateTime.Now.ToFileTime() + extension;
-                    string finalPath = pathSave + fileName;
-
                     if (!Directory.Exists(pathSave))
                     {
                         Directory.CreateDirectory(pathSave);
@@ -296,12 +356,13 @@ namespace DMS.Controllers
                         }
                     }
 
-                    data.FILE_PATH = path + fileName;
-                    //save jpg to local storage
-                    using (var stream = new FileStream(finalPath, FileMode.Create))
+                    //save jpg to local storage - a name no other upload has (UploadPath.CreateUniqueFile)
+                    string fileName;
+                    using (var stream = DMS.Services.UploadPath.CreateUniqueFile(pathSave, "User", extension, out fileName))
                     {
                         await file.CopyToAsync(stream);
                     }
+                    data.FILE_PATH = path + fileName;
                 }
 
                 if (screenMode == "ADD")
@@ -318,10 +379,59 @@ namespace DMS.Controllers
                         data.CONFIRM_PASSWORD = EncryptWithKey(data.CONFIRM_PASSWORD);
                     }
 
-                    result = userRepo.Insert(data, GetLoginUsername(), db);
+                    // The user, the position, Name on Documents and the first-login flag are
+                    // saved together: a user without a position could log in but do nothing.
+                    using (var tx = db.Database.BeginTransaction())
+                    {
+                        result = userRepo.Insert(data, GetLoginUsername(), db);
+
+                        if (result.status && sendsPosition)
+                        {
+                            DBResult positionResult = SavePositionFromForm(data.USERNAME);
+                            if (!positionResult.status) result = positionResult;
+                        }
+
+                        if (result.status)
+                        {
+                            if (!isAdUser && mustChange)
+                            {
+                                Services.UserAccountService.SetMustChangePassword(db, data.USERNAME, true);
+                            }
+                            if (Request.Form.ContainsKey("DOCUMENT_NAME"))
+                            {
+                                Services.UserDocumentName.Save(db, data.USERNAME, Request.Form["DOCUMENT_NAME"]);
+                            }
+                            tx.Commit();
+                            result = new DBResult(true, $"User {data.USERNAME} created.");
+                        }
+                        else
+                        {
+                            tx.Rollback();
+                            DeleteUploadedPhoto(data.FILE_PATH, webRootPath);
+                        }
+                    }
+
+                    // Departments Handled uses its own connection, so it runs after the commit.
+                    var handled = Request.Form["arrHandledDepartment"].Where(x => !string.IsNullOrWhiteSpace(x)).ToList();
+                    if (result.status && sendsPosition && handled.Count > 0)
+                    {
+                        try
+                        {
+                            Services.DocumentOrgService.SaveHandled(db, data.USERNAME, handled, GetLoginUsername());
+                        }
+                        catch (Exception ex)
+                        {
+                            result = new DBResult(true, $"User {data.USERNAME} created, but Departments Handled was not saved: {ex.Message}");
+                        }
+                    }
+
+                    return Json(result);
                 }
                 else
                 {
+                    // Edit User (2026-11-27): the position is saved in the same transaction.
+                    using var editTx = sendsPosition ? db.Database.BeginTransaction() : null;
+
                     if (data.AD_USER == "1" || (data.PASSWORD == null && data.OLD_PASSWORD == null && data.CONFIRM_PASSWORD == null))
                     {
                         result = userRepo.Update(data, GetLoginUsername(), db);
@@ -337,6 +447,14 @@ namespace DMS.Controllers
                             if (data.USERNAME == GetLoginUsername())
                             {
                                 HttpContext.Session.SetString("FILE_PATH", data.FILE_PATH ?? "");
+                            }
+
+                            // Reset Password by an administrator (checked above): no old password,
+                            // a temporary one the user changes at the next login.
+                            if (!string.IsNullOrEmpty(resetPassword) && !isAdUser)
+                            {
+                                Services.UserAccountService.ResetPassword(db, data.USERNAME, EncryptWithKey(resetPassword), mustChange, GetLoginUsername());
+                                result = new DBResult(true, $"User {data.USERNAME} saved. The new password is set" + (mustChange ? " and must be changed at the next login." : "."));
                             }
                         }
                     }
@@ -358,7 +476,50 @@ namespace DMS.Controllers
                         data.CONFIRM_PASSWORD = EncryptWithKey(data.CONFIRM_PASSWORD);
 
                         result = userRepo.UpdatePassword(data, GetLoginUsername(), db);
+
+                        // The temporary password has been replaced: unlock the rest of the app.
+                        if (result != null && result.status
+                            && string.Equals(data.USERNAME, GetLoginUsername(), StringComparison.OrdinalIgnoreCase))
+                        {
+                            Services.UserAccountService.SetMustChangePassword(db, data.USERNAME, false);
+                            HttpContext.Session.Remove(Services.UserAccountService.SessionMustChange);
+                        }
                     }
+
+                    if (sendsPosition)
+                    {
+                        if (result != null && result.status)
+                        {
+                            DBResult positionResult = SavePositionFromForm(data.USERNAME);
+                            if (!positionResult.status)
+                            {
+                                editTx.Rollback();
+                                return Json(positionResult);
+                            }
+                        }
+                        if (result != null && result.status) editTx.Commit(); else editTx.Rollback();
+
+                        if (result != null && result.status)
+                        {
+                            try
+                            {
+                                Services.DocumentOrgService.SaveHandled(db, data.USERNAME,
+                                    Request.Form["arrHandledDepartment"].Where(x => !string.IsNullOrWhiteSpace(x)).ToList(), GetLoginUsername());
+                            }
+                            catch (Exception ex)
+                            {
+                                result = new DBResult(true, $"User {data.USERNAME} saved, but Departments Handled was not saved: {ex.Message}");
+                            }
+                        }
+                    }
+                }
+
+                // Name on Documents: only the User Management form sends it (the Profile page
+                // does not, and must not clear it).
+                if (result != null && result.status && data != null && Request.Form.ContainsKey("DOCUMENT_NAME"))
+                {
+                    Services.UserDocumentName.Save(db, data.USERNAME, Request.Form["DOCUMENT_NAME"]);
+                    ClearPengesahanPdfCache();
                 }
 
                 return Json(result);
@@ -407,6 +568,31 @@ namespace DMS.Controllers
             {
                 DBResult result = userRepo.Restore(data, GetLoginUsername(), db);
                 return Json(result);
+            }
+            catch (Exception ex)
+            {
+                return Json(new { status = false, message = ex.Message });
+            }
+        }
+
+        // Email notification per user (2026-12-08), administrators only: Profile cannot change it,
+        // so an approver cannot silence their own approval requests.
+        [HttpPost]
+        public JsonResult SetEmailEnabled(string username, bool enabled)
+        {
+            JsonResult denied = DenyWithoutFunction("USER-EDIT");
+            if (denied != null)
+            {
+                return denied;
+            }
+
+            try
+            {
+                if (!Services.NotificationRecipientService.SetEmailEnabled(db, username, enabled, GetLoginUsername()))
+                {
+                    return Json(new { status = false, message = "User not found or inactive." });
+                }
+                return Json(new { status = true, message = $"Email notification for {username} turned {(enabled ? "on" : "off")}." });
             }
             catch (Exception ex)
             {
@@ -477,9 +663,6 @@ namespace DMS.Controllers
                 MSystem mSystem = mSystemRepo.GetByKey(new MSystem { SYSTEM_TYPE = "UPLOAD_FOLDER", SYSTEM_CODE = "USER" }, db);
                 string path = folderName + mSystem.SYSTEM_VALUE.Trim();
                 string pathSave = DMS.Services.UploadPath.Root + folderName + mSystem.SYSTEM_VALUE.Trim();
-                string fileName = "Signature-" + DateTime.Now.ToFileTime() + extension;
-                string finalPath = pathSave + fileName;
-
                 if (!Directory.Exists(pathSave))
                 {
                     Directory.CreateDirectory(pathSave);
@@ -494,7 +677,10 @@ namespace DMS.Controllers
                     }
                 }
 
-                using (var stream = new FileStream(finalPath, FileMode.Create))
+                // a name no other upload has: two users saving a signature in the same clock tick
+                // used to get the same Signature-<time> file (UploadPath.CreateUniqueFile, 2026-11-21)
+                string fileName;
+                using (var stream = DMS.Services.UploadPath.CreateUniqueFile(pathSave, "Signature", extension, out fileName))
                 {
                     await file.CopyToAsync(stream);
                 }
@@ -677,6 +863,7 @@ namespace DMS.Controllers
             ViewData["Title"] = "User Profile";
             ViewData["Username"] = HttpContext.Session.GetInt32("USERNAME").ToString();
             ViewData["Url"] = HttpContext.Request.Path.Value;
+            ViewData["MustChangePassword"] = HttpContext.Session.GetString(Services.UserAccountService.SessionMustChange) == "1";
             return View("Profile");
         }
 
@@ -764,32 +951,13 @@ namespace DMS.Controllers
                 return denied;
             }
 
-            DBResult result = null;
             try
             {
-                if (data.POSITION_ID == 5)
+                if (data.POSITION_ID == 5 && (arrDivision == null || arrDivision.Count == 0))
                 {
-                    if (arrDivision.Count > 0)
-                    {
-                        result = userRepo.DeletePosition(data, GetLoginUsername(), db);
-
-                        var currentData = userRepo.SearchPosition(data, db, null, null);
-
-                        for (int i = 0; i < arrDivision.Count; i++)
-                        {
-                            data.DIVISION = arrDivision[i];
-                            result = userRepo.InsertUpdatePosition(data, GetLoginUsername(), db);
-                        }
-                    }
-                    else
-                    {
-                        return Json(new { status = false, message = "Division Cannot be null" });
-                    }
+                    return Json(new { status = false, message = "Division Cannot be null" });
                 }
-                else
-                {
-                    result = userRepo.InsertUpdatePosition(data, GetLoginUsername(), db);
-                }
+                DBResult result = SavePosition(data, arrDivision);
 
                 // Departments Handled (PIC), saved with the position (2026-11-17).
                 if (result != null && result.status)
@@ -798,6 +966,81 @@ namespace DMS.Controllers
                 }
 
                 return Json(result);
+            }
+            catch (Exception ex)
+            {
+                return Json(new { status = false, message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// Position of a user: one row, or one row per division for an Executive Officer (5).
+        /// Shared by the Position dialog and New User (2026-11-26). Runs inside the caller's
+        /// transaction, if any.
+        /// </summary>
+        DBResult SavePosition(UserPosition data, List<string> arrDivision)
+        {
+            if (data.POSITION_ID == 5)
+            {
+                if (arrDivision == null || arrDivision.Count == 0)
+                {
+                    return new DBResult(false, "Division Cannot be null");
+                }
+                DBResult result = userRepo.DeletePosition(data, GetLoginUsername(), db);
+                foreach (string division in arrDivision)
+                {
+                    data.DIVISION = division;
+                    result = userRepo.InsertUpdatePosition(data, GetLoginUsername(), db);
+                    if (!result.status) return result;
+                }
+                return result;
+            }
+            return userRepo.InsertUpdatePosition(data, GetLoginUsername(), db);
+        }
+
+        /// <summary>Position fields posted by the New / Edit User form.</summary>
+        DBResult SavePositionFromForm(string username)
+        {
+            UserPosition position = new UserPosition
+            {
+                USERNAME = username,
+                POSITION_ID = int.TryParse(Request.Form["POSITION_ID"].FirstOrDefault(), out int positionId) ? positionId : (int?)null,
+                DIVISION = Request.Form["DIVISION"].FirstOrDefault(),
+                DEPARTMENT_ID = int.TryParse(Request.Form["DEPARTMENT_ID"].FirstOrDefault(), out int departmentId) ? departmentId : (int?)null,
+                SECTION_ID = int.TryParse(Request.Form["SECTION_ID"].FirstOrDefault(), out int sectionId) ? sectionId : (int?)null,
+            };
+            DBResult result = SavePosition(position, Request.Form["arrDivision"].Where(x => !string.IsNullOrWhiteSpace(x)).ToList());
+            return result.status ? result
+                : new DBResult(false, "Position: " + result.message?.Replace("ERROR :", "").Replace("ERROR:", "").Trim());
+        }
+
+        /// <summary>The photo uploaded with a New User that was then not saved.</summary>
+        void DeleteUploadedPhoto(string filePath, string webRootPath)
+        {
+            if (string.IsNullOrEmpty(filePath) || Request.Form.Files.Count == 0) return;
+            try
+            {
+                string full = Services.UploadPath.Resolve(webRootPath, filePath);
+                if (full != null && System.IO.File.Exists(full)) System.IO.File.Delete(full);
+            }
+            catch
+            {
+                // best effort
+            }
+        }
+
+        /// <summary>Live check while typing in New / Edit User: Username or Reg No already in use.</summary>
+        [HttpGet]
+        public JsonResult CheckUnique(string field, string value, string username)
+        {
+            if (DenyWithoutFunction("USER-ADD") != null)
+            {
+                JsonResult denied = DenyWithoutFunction("USER-EDIT");
+                if (denied != null) return denied;
+            }
+            try
+            {
+                return Json(new { status = true, message = Services.UserAccountService.Taken(db, field, value, username) });
             }
             catch (Exception ex)
             {

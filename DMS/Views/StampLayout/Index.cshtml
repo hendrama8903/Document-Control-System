@@ -45,6 +45,10 @@
                                 <button type="button" class="sl-stamp-btn" data-stamp="CONTROLLED">Controlled Copy</button>
                                 <button type="button" class="sl-stamp-btn" data-stamp="UNCONTROLLED">Uncontrolled Copy</button>
                                 <button type="button" class="sl-stamp-btn" data-stamp="OBSOLETE">Obsolete</button>
+                                @if (DMS.Services.DocumentQrService.Enabled)
+                                {
+                                    <button type="button" class="sl-stamp-btn" data-stamp="QR"><i class="fa fa-qrcode"></i> QR Code</button>
+                                }
                             </div>
                             <button type="button" class="dp-btn dp-btn-outline" id="slPreview"><i class="fa fa-file-pdf-o"></i> Preview PDF</button>
                         </div>
@@ -126,6 +130,8 @@
         safeMarginPt: @StampLayoutService.SafeMarginPt.ToString(System.Globalization.CultureInfo.InvariantCulture),
         minWidthPt: @StampLayoutService.MinWidthPt.ToString(System.Globalization.CultureInfo.InvariantCulture),
         maxWidthPt: @StampLayoutService.MaxWidthPt.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        qrMinWidthPt: @StampLayoutService.QrMinWidthPt.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        qrMaxWidthPt: @StampLayoutService.QrMaxWidthPt.ToString(System.Globalization.CultureInfo.InvariantCulture),
         noteHeightPt: @((StampLayoutService.NoteGapPt + StampLayoutService.NoteLineHeightPt).ToString(System.Globalization.CultureInfo.InvariantCulture)),
         urls: {
             get: "@Url.Action("Get", "StampLayout")",

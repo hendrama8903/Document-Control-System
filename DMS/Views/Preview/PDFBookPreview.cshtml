@@ -1,16 +1,31 @@
 @{
-    // Book-style document viewer (request Hendra 2026-11-18), opened inside the popup of
-    // My Documents via ViewAttachment?...&view=book. Pages are drawn on <canvas> with PDF.js,
+    // Document viewer (2026-11-18, reading view 2026-11-26), opened inside the popup of My Documents
+    // and the other menus via ViewAttachment?...&view=book. Pages are drawn on <canvas> with PDF.js,
     // like PDFPreview.cshtml, so the browser's own PDF toolbar (print/download) never appears.
     Layout = "~/Views/Shared/_EmptyLayout.cshtml";
     string pdfUrl = Url.Content("~") + ViewData["FilePath"];
+    // QMS markup on a P4D registration (2026-12-10): pdf-markup.js draws it over the pages
+    int? markupCtrlId = ViewData["MarkupCtrlId"] as int?;
 }
 
 <link rel="stylesheet" href="~/lib/font-awesome/css/font-awesome.min.css" asp-append-version="true" />
 <link rel="stylesheet" href="~/css/views/Preview/PDFBookPreview.css" asp-append-version="true" />
+@if (markupCtrlId != null)
+{
+    <link rel="stylesheet" href="~/css/views/Preview/pdf-markup.css" asp-append-version="true" />
+}
+
+@* thumbnails: every page, the current one marked; click to go there (T) *@
+<aside id="bk-thumbs" aria-label="Pages">
+    <div class="bk-thumbs-head">Pages</div>
+    <div id="bk-thumb-list"></div>
+</aside>
 
 <div id="bk-stage">
-    <div id="bk-book">
+    @* reading view: the pages one under the other *@
+    <div id="bk-scroll"></div>
+    @* book view: two pages side by side, turned in 3D *@
+    <div id="bk-book" style="display:none;">
         <div class="bk-slot bk-left"></div>
         <div class="bk-slot bk-right"></div>
         <div class="bk-spine"></div>
@@ -25,24 +40,31 @@
 <button type="button" class="bk-side bk-side-next" id="bk-side-next" title="Next (Right arrow)"><i class="fa fa-chevron-right"></i></button>
 
 <div id="bk-toolbar">
+    <button type="button" id="bk-thumbs-btn" title="Pages panel (T)"><i class="fa fa-th-large"></i></button>
+    <span class="bk-sep"></span>
     <button type="button" id="bk-first" title="First page (Home)"><i class="fa fa-step-backward"></i></button>
-    <button type="button" id="bk-prev" title="Previous (Left arrow)"><i class="fa fa-chevron-left"></i></button>
+    <button type="button" id="bk-prev" title="Previous page (Left arrow)"><i class="fa fa-chevron-left"></i></button>
     <div class="bk-pages">
         <input type="text" id="bk-page-input" inputmode="numeric" title="Go to page" autocomplete="off" />
         <span id="bk-page-total">/ -</span>
     </div>
-    <button type="button" id="bk-next" title="Next (Right arrow)"><i class="fa fa-chevron-right"></i></button>
+    <button type="button" id="bk-next" title="Next page (Right arrow)"><i class="fa fa-chevron-right"></i></button>
     <button type="button" id="bk-last" title="Last page (End)"><i class="fa fa-step-forward"></i></button>
     <span class="bk-sep"></span>
     <button type="button" id="bk-zoom-out" title="Zoom out (-)"><i class="fa fa-search-minus"></i></button>
-    <button type="button" id="bk-zoom-label" class="bk-zoom-label" title="Fit to screen (0)">100%</button>
+    <button type="button" id="bk-zoom-label" class="bk-zoom-label" title="Zoom options">100%</button>
     <button type="button" id="bk-zoom-in" title="Zoom in (+)"><i class="fa fa-search-plus"></i></button>
     <span class="bk-sep"></span>
     <button type="button" id="bk-rotate-left" title="Rotate left (Shift+R)"><i class="fa fa-undo"></i></button>
     <button type="button" id="bk-rotate-right" title="Rotate right (R)"><i class="fa fa-repeat"></i></button>
     <span class="bk-sep"></span>
-    <button type="button" id="bk-mode" title="Book / single page (B)"><i class="fa fa-book"></i></button>
+    <button type="button" id="bk-mode" title="Book view (B)"><i class="fa fa-book"></i></button>
     <button type="button" id="bk-fullscreen" title="Full screen (F)"><i class="fa fa-expand"></i></button>
+</div>
+<div id="bk-zoom-menu" hidden>
+    <button type="button" data-fit="width"><i class="fa fa-arrows-h"></i> Fit width <kbd>0</kbd></button>
+    <button type="button" data-fit="page"><i class="fa fa-file-o"></i> Fit page</button>
+    <button type="button" data-fit="actual"><i class="fa fa-search"></i> Actual size (100%)</button>
 </div>
 
 <div id="bk-loading"><div class="bk-spinner"></div><span>Loading document&hellip;</span></div>
@@ -51,6 +73,24 @@
 <script src="~/lib/pdfjs/pdf.min.js" asp-append-version="true"></script>
 <script>
     var BOOK_PDF_URL = '@Html.Raw(pdfUrl)';
+    // status, date, owner and copy for the popup header (DocumentMaintenanceController.BookViewerInfo)
+    window.BOOK_DOC_INFO = @Html.Raw(ViewData["DocInfo"] as string ?? "null");
     pdfjsLib.GlobalWorkerOptions.workerSrc = '@Url.Content("~/lib/pdfjs/pdf.worker.min.js")';
 </script>
+@if (markupCtrlId != null)
+{
+    <script>
+        // read mode only while the markup layer is on (pdf-book.js)
+        window.BOOK_FORCE_SCROLL = true;
+        window.BOOK_MARKUP = {
+            ctrlId: @markupCtrlId,
+            urls: {
+                get: '@Url.Action("GetMarkup", "P4DMaintenance")',
+                add: '@Url.Action("AddMark", "P4DMaintenance")',
+                remove: '@Url.Action("DeleteMark", "P4DMaintenance")'
+            }
+        };
+    </script>
+    <script src="~/js/views/pdf-markup.js" asp-append-version="true"></script>
+}
 <script src="~/js/views/pdf-book.js" asp-append-version="true"></script>

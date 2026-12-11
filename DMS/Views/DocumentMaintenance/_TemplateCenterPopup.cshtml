@@ -6,7 +6,7 @@
             <div class="tpl-header">
                 <div>
                     <div class="tpl-title">Template Center</div>
-                    <div class="tpl-sub">Download the template that matches your document type.</div>
+                    <div class="tpl-sub">Download the template that matches your document type. <span class="tpl-count" id="tplCount"></span></div>
                 </div>
                 <div class="tpl-header-right">
                     <div class="tpl-search">
@@ -30,7 +30,8 @@
                     </thead>
                     <tbody id="tplTableBody"></tbody>
                 </table>
-                <div class="tpl-empty" id="tplEmptyState" style="display:none;">No template found.</div>
+                <div class="tpl-empty" id="tplLoading" style="display:none;"><i class="fa fa-spinner fa-spin"></i> Loading templates...</div>
+                <div class="tpl-empty" id="tplEmptyState" style="display:none;">No template matches your search.</div>
             </div>
 
             <div class="tpl-footer">

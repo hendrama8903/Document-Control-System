@@ -26,7 +26,7 @@ CREATE OR ALTER PROCEDURE [dbo].[sp_generate_doc_no]
 
 AS
 BEGIN
-	DECLARE @vDocNo VARCHAR(50);
+	DECLARE @vDocNo VARCHAR(100);
 	DECLARE @vYear NUMERIC;
 	DECLARE @vSeq1 int ;
 	DECLARE @vSeqType VARCHAR(50);
@@ -68,10 +68,15 @@ BEGIN
 			    SET @vDocNo = @pDivCode + '/'+  @pDocCode + '-' + @pDeptCode + '-' + @pSectionCode
 			 END;
 
-	-- the number has to fit TB_R_DOCUMENT.DOCUMENT_CODE (25) with its /001: never cut it short
-	IF LEN(@vDocNo) + 4 > 25
+	-- Number formats (P9, 2026-11-26): @vDocNo is now the counter KEY of the format - the text before
+	-- "/001" for the former shape, or the number with its sequence marker ("HMMI/PDM/{#4}/2026") for
+	-- another one. dbo.fn_NumberFormat_Compose puts the sequence in (padded, never cut).
+	DECLARE @vKey VARCHAR(100) = @vDocNo;
+
+	-- the number has to fit TB_R_DOCUMENT.DOCUMENT_CODE (25): never cut it short
+	IF LEN(dbo.fn_NumberFormat_Compose(@vKey, 1)) > 25
 	BEGIN
-		SET @pReturnMsg = 'ERROR: The document number ' + @vDocNo + '/001 is longer than 25 characters. Use shorter codes.';
+		SET @pReturnMsg = 'ERROR: The document number ' + dbo.fn_NumberFormat_Compose(@vKey, 1) + ' is longer than 25 characters. Use shorter codes or a shorter number format.';
 		RETURN;
 	END
 
@@ -85,13 +90,18 @@ BEGIN
 		-- untuk prefix yang sama tidak akan pernah tabrakan dengan nomor
 		-- manual ini. Kalau nomor manual ini mengisi nomor bolong yang lebih
 		-- kecil dari counter, counter TIDAK disentuh.
-		IF @pManualSeq < 1 OR @pManualSeq > 999
+		IF @pManualSeq < 1 OR @pManualSeq > 99999
 		BEGIN
-			SET @pReturnMsg = 'ERROR: Manual document number must be between 1 and 999.';
+			SET @pReturnMsg = 'ERROR: Manual document number must be between 1 and 99999.';
 			RETURN;
 		END
 
-		SET @vDocNo = @vDocNo + '/' + RIGHT('000' + CAST (@pManualSeq as VARCHAR(3)),3);
+		SET @vDocNo = dbo.fn_NumberFormat_Compose(@vKey, @pManualSeq);
+		IF LEN(@vDocNo) > 25
+		BEGIN
+			SET @pReturnMsg = 'ERROR: The document number ' + @vDocNo + ' is longer than 25 characters.';
+			RETURN;
+		END
 
 		-- Concurrency guard (Aug 2026): without this, two callers requesting the same
 		-- manual number at nearly the same time can both pass the "already in use"
@@ -123,6 +133,17 @@ BEGIN
 			RETURN;
 		END
 
+		DECLARE @seqPrefix VARCHAR(100) = @vKey;
+		DECLARE @curSeq INT;
+
+		-- Concurrency (2026-11-21): lock the prefix's counter BEFORE the "already in use" check.
+		-- An automatic number under the same prefix holds this row (sp_GetNextSeqNo, UPDLOCK +
+		-- HOLDLOCK) until its document is committed, so a manual request for that same number now
+		-- waits for it and then sees it in use, instead of checking too early and colliding with
+		-- the unique index. The applock above only guarded manual against manual.
+		SELECT @curSeq = SEQ_NO FROM TB_M_SEQUENCE WITH (UPDLOCK, HOLDLOCK)
+		WHERE SEQ_TYPE = @vSeqType AND SEQ_CODE = @seqPrefix;
+
 		IF EXISTS (
 			SELECT 1 FROM TB_R_DOCUMENT
 			WHERE DOCUMENT_CODE = @vDocNo AND ISNULL(DELETE_FLAG, 0) = 0
@@ -131,11 +152,6 @@ BEGIN
 			SET @pReturnMsg = 'ERROR: Document number ' + @vDocNo + ' is already in use.';
 			RETURN;
 		END
-
-		DECLARE @seqPrefix VARCHAR(50) = LEFT(@vDocNo, LEN(@vDocNo) - 4);
-		DECLARE @curSeq INT;
-
-		SELECT @curSeq = SEQ_NO FROM TB_M_SEQUENCE WHERE SEQ_TYPE = @vSeqType AND SEQ_CODE = @seqPrefix;
 
 		IF @curSeq IS NULL
 		BEGIN
@@ -156,11 +172,16 @@ BEGIN
 	-- Generated (Auto) - behavior lama, tidak berubah
 	EXECUTE [dbo].[sp_GetNextSeqNo]
 				 			 @SEQ_TYPE  = 'DOC_NO',
-						 @SEQ_CODE  = @vDocNo,
+						 @SEQ_CODE  = @vKey,
 	           @LOGIN_USER = 'System',
 						 @p_seq_no = @vseq1 OUTPUT
 
-	SET @vDocNo = @vDocNo + '/' +  RIGHT('000' + CAST (@vSeq1 as VARCHAR(3)),3) ;
+	SET @vDocNo = dbo.fn_NumberFormat_Compose(@vKey, @vSeq1);
+	IF LEN(@vDocNo) > 25
+	BEGIN
+		SET @pReturnMsg = 'ERROR: The document number ' + @vDocNo + ' is longer than 25 characters.';
+		RETURN;
+	END
 
 	set @pDocNo = @vDocNo;
 END

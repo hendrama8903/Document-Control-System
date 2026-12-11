@@ -1,11 +1,16 @@
-﻿<script type="text/javascript">
+@using Microsoft.AspNetCore.Http
+<script type="text/javascript">
     var userConfig = {
         canEdit: @Json.Serialize((bool)ViewData["Edit"]),
         canDelete: @Json.Serialize((bool)ViewData["Delete"]),
         canPosition: @Json.Serialize((bool)ViewData["Position"]),
         canRestore: @Json.Serialize((bool)ViewData["Restore"]),
         deleteAttachmentFlag: "@ViewData["Delete-Attachment"]",
+        loginUsername: @Json.Serialize(Context.Session.GetString("USERNAME") ?? ""),
+        roleDescriptions: @Json.Serialize(ViewData["RoleDescriptions"] ?? new Dictionary<string, string>()),
+        signatureMethod: @Json.Serialize(ViewData["SignatureMethod"] ?? ""),
         urls: {
+            checkUnique: "@Url.Action("CheckUnique", "User")",
             searchAll: "@Url.Action("SearchAll", "User")",
             deleteSignature: "@Url.Action("DeleteSignature", "User")",
             uploadSignature: "@Url.Action("UploadSignature", "User")",
@@ -20,6 +25,7 @@
             addEdit: "@Url.Action("AddEdit", "User")",
             deleteData: "@Url.Action("Delete", "User")",
             restore: "@Url.Action("Restore", "User")",
+            setEmailEnabled: "@Url.Action("SetEmailEnabled", "User")",
             positionGetByKey: "@Url.Action("PositionGetByKey", "User")",
             addEditPosition: "@Url.Action("AddEditPosition", "User")",
             deleteAttachment: "@Url.Action("DeleteAttachment", "User")",

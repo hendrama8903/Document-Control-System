@@ -15,22 +15,34 @@
             <div class="wfd-body">
                 <div class="wfd-card">
                     @* One row to save height (request Hendra 2026-11-10); the category help moved to the info icon. *@
+                    @* System first (2026-11-20): QMS, K3L and ENV approve by their own guideline *@
                     <div class="row">
-                        <div class="col-md-3 form-group">
+                        <div class="col-sm-3 form-group">
+                            <label>System<span class="text-red"> *</span></label>
+                            <div class="wfd-select-icon"><select class="form-control" id="addEditWorkflowSystem"></select></div>
+                        </div>
+                        <div class="col-sm-3 form-group">
                             <label>Document Level<span class="text-red"> *</span></label>
-                            <div class="wfd-select-icon"><i class="fa fa-clone"></i><select class="form-control" id="addEditWorkflowDocLevel"></select></div>
+                            <div class="wfd-select-icon"><select class="form-control" id="addEditWorkflowDocLevel"></select></div>
                         </div>
-                        <div class="col-md-4 form-group">
+                        <div class="col-sm-6 form-group">
                             <label>Creator Level<span class="text-red"> *</span></label>
-                            <div class="wfd-select-icon"><i class="fa fa-user-o"></i><select class="form-control" id="addEditPositionName"></select></div>
+                            <div class="wfd-select-icon"><select class="form-control" id="addEditPositionName"></select></div>
                         </div>
-                        <div class="col-md-5 form-group">
-                            <label>Document Category <span class="wfd-optional">(optional)</span>
+                    </div>
+                    <div class="row">
+                        <div class="col-sm-12 form-group">
+                            <label>Document Category <span class="wfd-optional" id="wfdCategoryOptional">(optional)</span><span class="text-red" id="wfdCategoryRequired" style="display:none;"> *</span>
                                 <i class="fa fa-info-circle wfd-info" data-toggle="tooltip" data-placement="top"
-                                   title="Leave empty for the default workflow of this level. Choose a category to give that document type its own approval chain - other categories keep using the default."></i>
+                                   title="QMS: leave empty for the default workflow of this level, or choose a category for its own approval chain. Other systems have no default: choose the category."></i>
                             </label>
-                            <div class="wfd-select-icon"><i class="fa fa-folder-o"></i><select class="form-control" id="addEditWorkflowCategory"></select></div>
+                            <div class="wfd-select-icon"><select class="form-control" id="addEditWorkflowCategory"></select></div>
                         </div>
+                    </div>
+                    <div class="wfd-guide" id="wfdGuide" style="display:none;">
+                        <i class="fa fa-book"></i>
+                        <span id="wfdGuideText"></span>
+                        <button type="button" class="wfd-btn wfd-btn-outline" id="btn_use_guideline"><i class="fa fa-magic"></i> Use guideline</button>
                     </div>
                 </div>
 
@@ -43,20 +55,20 @@
                 </div>
                 <div class="wfd-card">
                     <div class="row">
-                        <div class="col-md-2 form-group">
+                        <div class="col-sm-2 form-group">
                             <label>Level<span class="text-red"> *</span></label>
-                            <div class="wfd-select-icon"><i class="fa fa-bar-chart"></i><select class="form-control select2s" id="addEditWorkflowSeq"></select></div>
+                            <div class="wfd-select-icon"><select class="form-control select2s" id="addEditWorkflowSeq"></select></div>
                         </div>
-                        <div class="col-md-4 form-group">
-                            <label>Position Name<span class="text-red"> *</span></label>
-                            <div class="wfd-select-icon"><i class="fa fa-briefcase"></i><select class="form-control" id="addEditPositionName2"></select></div>
+                        <div class="col-sm-4 form-group">
+                            <label>Position<span class="text-red"> *</span></label>
+                            <div class="wfd-select-icon"><select class="form-control" id="addEditPositionName2"></select></div>
                         </div>
                         @* Management System P4 (2026-11-20): either of two positions approves the step *@
-                        <div class="col-md-4 form-group">
-                            <label title="Optional. The holder of this position may approve the step instead - either one is enough (e.g. Dept. Head / Sekretaris P2K3).">Or (alternative)</label>
-                            <div class="wfd-select-icon"><i class="fa fa-random"></i><select class="form-control" id="addEditAltPosition"></select></div>
+                        <div class="col-sm-4 form-group">
+                            <label title="Optional. The holder of this position may approve the step instead - either one is enough (e.g. Dept. Head / Sekretaris P2K3).">Or <span class="wfd-optional">(either one approves)</span></label>
+                            <div class="wfd-select-icon"><select class="form-control" id="addEditAltPosition"></select></div>
                         </div>
-                        <div class="col-md-2 form-group">
+                        <div class="col-sm-2 form-group">
                             <label>&nbsp;</label>
                             <label class="wfd-check" title="If nobody holds this position for the document creator, the document cannot be submitted. Unchecked steps are skipped instead.">
                                 <input type="checkbox" id="addEditMandatory" /> Mandatory
@@ -80,11 +92,11 @@
                     <table id="detailgrid" class="table" width="100%" style="min-width:auto;">
                         <thead>
                             <tr>
-                                <th width="16%" class="text-center">Level</th>
-                                <th width="46%">Position Name</th>
+                                <th width="14%" class="text-center">Level</th>
+                                <th width="56%">Position</th>
                                 <th class="hide">PositionId</th>
-                                <th width="20%" class="text-center">Mandatory</th>
-                                <th width="18%" class="text-center">Action</th>
+                                <th width="16%" class="text-center">Mandatory</th>
+                                <th width="14%" class="text-center">Action</th>
                             </tr>
                         </thead>
                     </table>

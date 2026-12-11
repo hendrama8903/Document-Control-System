@@ -41,7 +41,17 @@ BEGIN TRY
 		APPROVAL_REMARK = @REMARK,
 		CHANGED_BY = @LOGIN_USER,
 		CHANGED_DT = GETDATE()
-	WHERE REQUEST_ID = @REQUEST_ID;
+	WHERE REQUEST_ID = @REQUEST_ID
+		AND STATUS = '1' AND DELETE_FLAG = 0;
+
+	-- Concurrency (2026-11-21): the check above and this update are two statements, so an approve
+	-- and a reject at the same moment both passed it and the last one won. Only the one that still
+	-- finds it waiting changes it now.
+	IF @@ROWCOUNT = 0
+	BEGIN
+		SET @RETURN_MSG = 'ERROR: This request was just processed by another user. Please refresh.';
+		RETURN 0;
+	END
 
 	SET @RETURN_MSG = 'Successfully ' + IIF(@IS_APPROVED = 'Y', 'Approved', 'Rejected') + ' Request';
 	RETURN 1;

@@ -72,7 +72,7 @@ namespace DMS.Services
             public string Target { get; set; }
         }
 
-        private static readonly string[] MovableKinds = { "DOCUMENT", "EXTDOC", "COPY", "BINDER", "PICSCOPE", "REFACCESS", "MASTER", "DEPARTMENT" };
+        private static readonly string[] MovableKinds = { "DOCUMENT", "EXTDOC", "COPY", "PICSCOPE", "REFACCESS", "MASTER", "DEPARTMENT" };
 
         private static string S(object o) => o == null || o == DBNull.Value ? null : Convert.ToString(o);
         private static string D(object o) => o is DateTime d ? d.ToString("dd-MMM-yyyy", System.Globalization.CultureInfo.InvariantCulture) : "";
@@ -288,16 +288,6 @@ namespace DMS.Services
                     });
 
                 foreach (var r in Q(db, @"
-                    SELECT F.FOLDER_ID, F.FOLDER_NAME, F.FOLDER_CODE, F.FOLDER_TYPE, F.LOCATION FROM dbo.TB_M_DOCUMENT_FOLDER F
-                    WHERE F.DEPARTMENT_ID IN (" + OldDeptIds + ") AND ISNULL(F.DELETE_FLAG, 0) = 0 ORDER BY F.FOLDER_NAME", ("@C", code)))
-                    GroupOf(plan, "BINDER", "Binders Held", "Bantex folders whose holder is the old department.").Items.Add(new Item
-                    {
-                        Kind = "BINDER", Key = S(r["FOLDER_ID"]), OldUnit = code, DefaultTarget = def,
-                        Label = (S(r["FOLDER_CODE"]) != null ? S(r["FOLDER_CODE"]) + " - " : "") + S(r["FOLDER_NAME"]),
-                        Detail = string.Join(" · ", new[] { S(r["FOLDER_TYPE"]), S(r["LOCATION"]) }.Where(x => !string.IsNullOrEmpty(x)))
-                    });
-
-                foreach (var r in Q(db, @"
                     SELECT S.USERNAME, S.DEPARTMENT_ID, U.FULL_NAME FROM dbo.TB_M_USER_DEPT_SCOPE S LEFT JOIN dbo.TB_M_USER U ON U.USERNAME = S.USERNAME
                     WHERE S.DEPARTMENT_ID IN (" + OldDeptIds + ") ORDER BY U.FULL_NAME", ("@C", code)))
                     GroupOf(plan, "PICSCOPE", "PIC Departments Handled", "Users who prepare documents for the old department (Departments Handled) will handle the new one instead.").Items.Add(new Item
@@ -450,7 +440,6 @@ namespace DMS.Services
                     case "DOCUMENT": Count("DOCUMENT", MoveDocument(db, changeId, batch, plan, item, t, user)); break;
                     case "EXTDOC": Count("EXTDOC", MoveExternal(db, changeId, batch, item, t, user)); break;
                     case "COPY": Count("COPY", MoveCopy(db, changeId, batch, item, t, user)); break;
-                    case "BINDER": Count("BINDER", MoveRow(db, changeId, batch, item, user, "TB_M_DOCUMENT_FOLDER", "FOLDER_ID", ("DEPARTMENT_ID", t.DeptId))); break;
                     case "REFACCESS": Count("REFACCESS", MoveRow(db, changeId, batch, item, user, "TB_M_REFERENCE_ACCESS", "REFERENCE_ACCESS_ID", ("OWNER_DEPARTMENT_ID", t.DeptId))); break;
                     case "PICSCOPE": Count("PICSCOPE", MovePicScope(db, changeId, batch, item, t, user)); break;
                     case "MASTER": Count("MASTER", MoveDepartmentDivision(db, changeId, batch, item, t, user)); break;

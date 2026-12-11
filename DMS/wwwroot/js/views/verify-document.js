@@ -5,6 +5,9 @@
 (function () {
     var TOKEN = /(?:Verify\/Signature\/)?([0-9a-fA-F]{32})(?![0-9a-fA-F])/;
     var MAX_PDF_PAGES = 20;
+    // Document QR code printed on every page (2026-11-27): /Verify/Doc?no=...&rev=...&copy=...
+    var DOC = /Verify\/Doc\?([^\s#]+)/i;
+    var docQuery = null;   // first document QR found in the file being read
 
     var status = document.getElementById("vdStatus");
     var found = document.getElementById("vdFound");
@@ -21,6 +24,16 @@
 
     function openToken(token) {
         window.location.href = verifyConfig.signatureUrl + token;
+    }
+
+    // Only the query is kept, so a QR printed with another server address opens on this DCS.
+    function docOf(text) {
+        var m = DOC.exec(text || "");
+        return m ? m[1] : null;
+    }
+
+    function openDoc(query) {
+        window.location.href = verifyConfig.docUrl + "?" + query;
     }
 
     function showStatus(kind, html) {
@@ -49,9 +62,12 @@
 
     // ---------- paste link or code ----------
     function verifyCode() {
-        var token = tokenOf(document.getElementById("vdCode").value);
+        var text = document.getElementById("vdCode").value;
+        var doc = docOf(text);
+        if (doc) { openDoc(doc); return; }
+        var token = tokenOf(text);
         if (token) openToken(token);
-        else showStatus("bad", '<i class="fa fa-times-circle"></i> This is not a DCS signature link or code. Paste the full link from the QR code, or its 32-character code.');
+        else showStatus("bad", '<i class="fa fa-times-circle"></i> This is not a DCS link or code. Paste the full link from the QR code, or the 32-character signature code.');
     }
     document.getElementById("vdVerifyCode").addEventListener("click", verifyCode);
     document.getElementById("vdCode").addEventListener("keydown", function (e) {
@@ -70,6 +86,7 @@
             if (!code) return;
             var token = tokenOf(code.data);
             if (token && tokens.indexOf(token) < 0) tokens.push(token);
+            if (!docQuery) docQuery = docOf(code.data);
             var loc = code.location;
             var xs = [loc.topLeftCorner.x, loc.topRightCorner.x, loc.bottomLeftCorner.x, loc.bottomRightCorner.x];
             var ys = [loc.topLeftCorner.y, loc.topRightCorner.y, loc.bottomLeftCorner.y, loc.bottomRightCorner.y];
@@ -137,6 +154,12 @@
     }
 
     function showResult(tokens) {
+        // a page with the document QR and no signature QR: open the document check
+        if (tokens.length === 0 && docQuery) {
+            showStatus("ok", '<i class="fa fa-check-circle"></i> Document QR code read. Opening the document check...');
+            openDoc(docQuery);
+            return;
+        }
         if (tokens.length === 0) {
             showStatus("bad", '<i class="fa fa-times-circle"></i> No DCS signature QR code was found in this file. Use a sharper image, or crop it closer to the QR code.');
             return;
@@ -254,6 +277,7 @@
     function readFile(file) {
         if (!file) return;
         stopCamera();
+        docQuery = null;
         showStatus("info", '<i class="fa fa-spinner fa-spin"></i> Reading the QR code...');
         if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) readPdf(file);
         else readImage(file);
@@ -292,6 +316,13 @@
             var data = ctx.getImageData(0, 0, canvas.width, canvas.height);
             var code = jsQR(data.data, canvas.width, canvas.height, { inversionAttempts: "dontInvert" });
             if (code) {
+                var doc = docOf(code.data);
+                if (doc) {
+                    stopCamera();
+                    showStatus("ok", '<i class="fa fa-check-circle"></i> Document QR code read. Opening the document check...');
+                    openDoc(doc);
+                    return;
+                }
                 var token = tokenOf(code.data);
                 if (token) {
                     stopCamera();
@@ -299,7 +330,7 @@
                     openToken(token);
                     return;
                 }
-                showStatus("bad", '<i class="fa fa-times-circle"></i> This QR code is not a DCS signature.');
+                showStatus("bad", '<i class="fa fa-times-circle"></i> This QR code is not from DCS.');
             }
         }
         requestAnimationFrame(tick);

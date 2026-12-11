@@ -187,24 +187,46 @@ namespace DMS.Controllers
                     : new List<string>();
 
                 // template files are named by their key: QMS the code, other systems SYSTEM_CODE (P3)
-                var categorySystems = Services.MgmtSystemService.CategorySystems(db);
-                var nameByCode = documentMasterRepo.Search(new DocumentMaster(), db, null, null)
-                    .GroupBy(x => Services.MgmtSystemService.TemplateKey(
-                        x.DOCUMENT_ID != null && categorySystems.TryGetValue(x.DOCUMENT_ID.Value, out var cs) ? cs : "QMS", x.DOCUMENT_CODE))
-                    .ToDictionary(g => g.Key, g => g.First().DOCUMENT_NAME);
+                var fileByKey = files.ToDictionary(f => System.IO.Path.GetFileNameWithoutExtension(f), StringComparer.OrdinalIgnoreCase);
 
-                var list = files.Select(f =>
+                // Every active category of an active management system (2026-11-27), not only the
+                // ones with a file, so a missing template shows as missing instead of not at all.
+                // Level 4 forms are printed as filled in and have no template, unless one was uploaded.
+                var categories = Services.OrgChangeService.Query(db,
+                    "SELECT D.DOCUMENT_CODE, D.DOCUMENT_NAME, D.LEVEL, ISNULL(NULLIF(D.MGMT_SYSTEM, ''), 'QMS') AS MGMT_SYSTEM, " +
+                    "       ISNULL(M.SORT_NO, 99) AS SORT_NO " +
+                    "FROM TB_M_DOCUMENT D " +
+                    "LEFT JOIN TB_M_MGMT_SYSTEM M ON M.MGMT_SYSTEM_CODE = ISNULL(NULLIF(D.MGMT_SYSTEM, ''), 'QMS') " +
+                    "WHERE ISNULL(D.DELETE_FLAG, 0) = 0 AND ISNULL(M.IS_ACTIVE, 1) = 1");
+
+                var list = new List<object>();
+                var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var c in categories
+                    .OrderBy(r => Convert.ToInt32(r["SORT_NO"]))
+                    .ThenBy(r => r["LEVEL"] == null ? 9 : Convert.ToInt32(r["LEVEL"]))
+                    .ThenBy(r => r["DOCUMENT_CODE"]?.ToString()))
                 {
-                    string code = System.IO.Path.GetFileNameWithoutExtension(f);
-                    var info = new System.IO.FileInfo(f);
-                    return new
+                    string system = c["MGMT_SYSTEM"].ToString();
+                    string code = c["DOCUMENT_CODE"]?.ToString() ?? "";
+                    string key = Services.MgmtSystemService.TemplateKey(system, code);
+                    int level = c["LEVEL"] == null ? 0 : Convert.ToInt32(c["LEVEL"]);
+                    fileByKey.TryGetValue(key, out string file);
+                    if (file == null && level >= 4) continue;
+                    if (!listed.Add(key)) continue;
+
+                    var info = file != null ? new System.IO.FileInfo(file) : null;
+                    list.Add(new
                     {
-                        code = code,
-                        name = nameByCode.ContainsKey(code) ? nameByCode[code] : code,
-                        format = info.Extension.TrimStart('.').ToUpper(),
-                        sizeKb = Math.Ceiling(info.Length / 1024.0)
-                    };
-                }).OrderBy(x => x.code).ToList();
+                        key,
+                        code,
+                        system,
+                        level,
+                        name = c["DOCUMENT_NAME"]?.ToString() ?? code,
+                        hasFile = info != null,
+                        format = info?.Extension.TrimStart('.').ToUpper(),
+                        sizeKb = info != null ? Math.Ceiling(info.Length / 1024.0) : 0
+                    });
+                }
 
                 return Json(new { status = true, data = list });
             }
@@ -316,6 +338,38 @@ namespace DMS.Controllers
             catch (Exception ex)
             {
                 return Json("Error : " + ex.Message);
+            }
+        }
+
+        // Document Log popup (2026-12-09), shared by Document Preparation and Document Registration:
+        // every log row of one document with the user's full name; the popup counts them itself.
+        public JsonResult GetDocumentLog(int documentTransactionId)
+        {
+            if (GetLoginUsername() == null)
+            {
+                return Json(new { status = false, message = "Your session has ended. Please sign in again." });
+            }
+
+            try
+            {
+                IList<DocumentLog> rows = documentLogRepo.Search(new DocumentLog { DOCUMENT_TRANSACTION_ID = documentTransactionId }, db, null, null);
+                Dictionary<string, string> names = UserRepo.Instance.Search(new User(), db, null, null)
+                    .Where(u => !string.IsNullOrEmpty(u.USERNAME))
+                    .GroupBy(u => u.USERNAME, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First().FULL_NAME, StringComparer.OrdinalIgnoreCase);
+
+                var data = rows.Select(r => new
+                {
+                    r.LOG_TYPE,
+                    r.CREATED_BY,
+                    FULL_NAME = r.CREATED_BY != null && names.TryGetValue(r.CREATED_BY, out string name) ? name : null,
+                    r.CREATED_DT
+                });
+                return Json(new { status = true, data });
+            }
+            catch (Exception ex)
+            {
+                return Json(new { status = false, message = ex.Message });
             }
         }
 
@@ -551,31 +605,33 @@ namespace DMS.Controllers
                 oDocumentMaintenance.NOT_EXIST_FLAG = "1";
                 oDocumentMaintenance.STATUS = "1";
 
-                if (q != null)
-                    oDocumentMaintenance.DOCUMENT_CODE = '*' + q + '*';
+                // P4D Register Document (2026-11-26): search by number OR title, and each item
+                // carries the title, revision and department for a two-line result.
+                // page is 1-based (Select2 sends nothing for the first page, then 2, 3, ...);
+                // the old code skipped a whole page for page 2.
+                int size = int.TryParse(pageLimit, out int s) && s > 0 ? Math.Min(s, 50) : 10;
+                int pageNo = int.TryParse(page, out int p) && p > 0 ? p : 1;
+                string term = (q ?? "").Trim();
 
-                int result, pageInt, skip;
+                var matches = documentMaintenanceRepo.Search(oDocumentMaintenance, null, db, null, null)
+                    .GroupBy(x => x.DOCUMENT_CODE).Select(x => x.First())
+                    .Where(x => term.Length == 0
+                        || (x.DOCUMENT_CODE ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)
+                        || (x.DOCUMENT_TRANSACTION_NAME ?? "").Contains(term, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(x => x.DOCUMENT_CODE)
+                    .ToList();
 
-                if (int.TryParse(page, out result))
-                {
-                    pageInt = int.Parse(page);
-                }
-                else
-                {
-                    pageInt = 0;
-                }
-
-                skip = pageInt * int.Parse(pageLimit);
-
-                IList<DocumentMaintenance> dataList = documentMaintenanceRepo.Search(oDocumentMaintenance, null, db, null, null)
-                    .GroupBy(x => new { x.DOCUMENT_CODE }).Select(x => x.FirstOrDefault()).Skip(skip).Take(int.Parse(pageLimit)).ToList();
-
-                var list = new List<Select2>();
-                foreach (var data in dataList)
-                {
-                    list.Add(new Select2() { text = data.DOCUMENT_CODE, id = data.DOCUMENT_TRANSACTION_ID.ToString() });
-                }
-                return Json(new { status = true, items = list });
+                var items = matches.Skip((pageNo - 1) * size).Take(size)
+                    .Select(x => new
+                    {
+                        id = x.DOCUMENT_TRANSACTION_ID.ToString(),
+                        text = x.DOCUMENT_CODE,
+                        name = x.DOCUMENT_TRANSACTION_NAME,
+                        revision = x.REVISION,
+                        department = x.DEPARTMENT_CODE,
+                    })
+                    .ToList();
+                return Json(new { status = true, items, more = pageNo * size < matches.Count });
             }
             catch (Exception ex)
             {
@@ -859,7 +915,7 @@ namespace DMS.Controllers
         /// </summary>
         [HttpPost]
         [RequestSizeLimit(25 * 1024 * 1024)]
-        public JsonResult CheckUploadFile(string revisedDocumentCode, string title)
+        public JsonResult CheckUploadFile(string revisedDocumentCode, string title, int? documentId)
         {
             if (HttpContext.Session.GetString("USERNAME") == null)
                 return Json(new { status = false, message = "Session expired." });
@@ -873,7 +929,76 @@ namespace DMS.Controllers
                     return Json(new { status = true, warnings = new string[0], notes = new string[0] });
 
                 var check = Services.DocumentInsightService.CheckUpload(db, Environment.WebRootPath, file, revisedDocumentCode, title);
-                return Json(new { status = true, warnings = check.Warnings, notes = check.Notes, textLength = check.TextLength });
+
+                // Cells too narrow for their value print ##### on the approval sheet (2026-11-27):
+                // the sheet is printed from this file, so it is checked here, not only the template.
+                // One card per field (the same marker sits on every sheet), named by the label
+                // written beside it in the file.
+                object widthIssues = new object[0];
+                object autoMark = null;
+                try
+                {
+                    using var workbook = new DevExpress.Spreadsheet.Workbook();
+                    using (Stream stream = file.OpenReadStream())
+                    {
+                        workbook.LoadDocument(stream, extension == ".xls"
+                            ? DevExpress.Spreadsheet.DocumentFormat.Xls
+                            : DevExpress.Spreadsheet.DocumentFormat.Xlsx);
+                    }
+
+                    // An old file without DCS_ markers (2026-12-10): what Save will add from the
+                    // category template, or what it cannot find - the same check Save runs.
+                    if (documentId != null && !Services.TemplateMarkerService.HasMarkers(workbook)
+                        && Services.TemplateMarkerService.RequiresMarkers(documentId) && !IsUnsignedCategory(documentId))
+                    {
+                        var marked = Services.TemplateAutoMarkService.Apply(workbook,
+                            Services.TemplateAutoMarkService.CategoryTemplatePath(db, Environment.WebRootPath, documentId));
+                        autoMark = new
+                        {
+                            ok = marked.Ok,
+                            attempted = marked.Attempted,
+                            template = marked.TemplateName,
+                            moved = marked.Placed.Any(p => p.Moved),
+                            found = marked.PlacedByField().Select(x => new { field = x.Field, label = x.Label, sheets = x.Sheets }),
+                            missing = marked.MissingForCard().Select(x => new { label = x.Label, sheets = x.Sheets }),
+                        };
+                    }
+
+                    widthIssues = Services.TemplateMarkerService.WidthIssues(workbook)
+                        .GroupBy(x => x.Field)
+                        .Select(g => new
+                        {
+                            field = g.Key,
+                            label = g.First().Label,
+                            sample = g.First().Sample,
+                            isNumber = g.First().IsNumber,
+                            sheets = g.Select(x => x.Sheet).Distinct().ToList(),
+                            detail = string.Join("; ", g.Select(x => $"{x.Sheet}!{x.Cell}: {x.WidthPx} px, needs ±{x.NeededPx} px")),
+                        })
+                        .ToList();
+                }
+                catch
+                {
+                    // advice only
+                }
+
+                // the category's template, for "Latest template"
+                string templateKey = null;
+                if (documentId != null)
+                {
+                    var row = Services.OrgChangeService.Query(db,
+                        "SELECT DOCUMENT_CODE, ISNULL(NULLIF(MGMT_SYSTEM, ''), 'QMS') AS MGMT_SYSTEM FROM TB_M_DOCUMENT WHERE DOCUMENT_ID = @id",
+                        ("@id", documentId.Value)).FirstOrDefault();
+                    if (row != null)
+                    {
+                        string key = Services.MgmtSystemService.TemplateKey(row["MGMT_SYSTEM"].ToString(), row["DOCUMENT_CODE"]?.ToString());
+                        string folder = Path.Combine(Environment.WebRootPath, "document", "Template");
+                        if (System.IO.File.Exists(Path.Combine(folder, key + ".xls")) || System.IO.File.Exists(Path.Combine(folder, key + ".xlsx")))
+                            templateKey = key;
+                    }
+                }
+
+                return Json(new { status = true, warnings = check.Warnings, notes = check.Notes, textLength = check.TextLength, widthIssues, templateKey, autoMark });
             }
             catch (Exception ex)
             {
@@ -1001,8 +1126,7 @@ namespace DMS.Controllers
                     string cachedPdf = DMS.Services.UploadPath.Root + "/Upload/ATTACHMENT/DOCUMENT_TEMP/TEMP_"
                         + cacheFileName.Replace("." + cacheExt, ".pdf");
 
-                    if (System.IO.File.Exists(cachedPdf))
-                        System.IO.File.Delete(cachedPdf);
+                    Services.PreviewFileService.DeleteCache(cachedPdf);   // under the cache's lock (2026-11-21)
                 }
             }
 
@@ -1029,7 +1153,7 @@ namespace DMS.Controllers
                     // Validasi dini: pastikan konfigurasi template pengesahan tersedia
                     // untuk orientasi sheet file yang di-upload. Tanpa ini, dokumen
                     // tetap tersimpan tapi PDF pengesahannya kosong tanpa peringatan.
-                    string templateValidationError = ValidateTemplateConfiguration(file, data.DOCUMENT_ID);
+                    string templateValidationError = ValidateTemplateConfiguration(file, data.DOCUMENT_ID, out byte[] autoMarkedFile);
                     if (templateValidationError != null)
                     {
                         db.Database.RollbackTransaction();
@@ -1043,24 +1167,16 @@ namespace DMS.Controllers
                     string pathSave = DMS.Services.UploadPath.Root + folderName + mSystem.SYSTEM_VALUE.Trim();
                     string documentname = data.DOCUMENT_TRANSACTION_NAME;
                     documentname = documentname.Replace(" ", "_").Replace("/", "_");
-                    string fileName = documentname + "-" + DateTime.Now.ToFileTime() + extension;
-                    string finalPath = pathSave + fileName;
-                    string pathCheck = "";
-
-
-                    if (!Directory.Exists(pathSave))
+                    //Save File to Local Storage - a name no other upload has (UploadPath.CreateUniqueFile)
+                    string fileName;
+                    using (var stream = DMS.Services.UploadPath.CreateUniqueFile(pathSave, documentname, extension, out fileName))
                     {
-                        Directory.CreateDirectory(pathSave);
+                        // an old Excel file given its DCS_ markers on upload (2026-12-10)
+                        if (autoMarkedFile != null) stream.Write(autoMarkedFile, 0, autoMarkedFile.Length);
+                        else file.CopyTo(stream);
                     }
-
 
                     data.FILE_PATH = path + fileName;
-
-                    //Save File to Local Storage
-                    using (var stream = new FileStream(finalPath, FileMode.Create))
-                    {
-                        file.CopyTo(stream);
-                    }
                 }
 
 
@@ -1131,8 +1247,10 @@ namespace DMS.Controllers
 
         public void SendApprovalEmailAsync(int documentTransactionId)
         {
+            // not scoped to the login user: after an approver of another department approved, the
+            // document was not found and the next approver was never told
             DocumentMaintenance documentMaintenance = documentMaintenanceRepo.Search(
-                new DocumentMaintenance { DOCUMENT_TRANSACTION_ID = documentTransactionId }, GetLoginUsername(), db, 1, 1).FirstOrDefault();
+                new DocumentMaintenance { DOCUMENT_TRANSACTION_ID = documentTransactionId }, null, db, 1, 1).FirstOrDefault();
 
             if (documentMaintenance != null)
             {
@@ -1146,11 +1264,7 @@ namespace DMS.Controllers
                     if (approvalDetail != null)
                     {
                         // an either-of-two step (P4, 2026-11-20) asks the alternate too
-                        foreach (string recipient in new[] { approvalDetail.APPROVER, approvalDetail.ALT_APPROVER }
-                                     .Where(u => !string.IsNullOrEmpty(u)).Distinct(StringComparer.OrdinalIgnoreCase))
-                        {
-                        User user = UserRepo.Instance.GetByKey(new User { USERNAME = recipient }, db);
-                        if (user != null)
+                        foreach (User user in Services.NotificationRecipientService.ForApprovalStep(db, approvalDetail))
                         {
                             DateTime date = (DateTime)documentMaintenance.DOCUMENT_DATE;
                             string dateString = date.ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
@@ -1186,7 +1300,7 @@ namespace DMS.Controllers
                             string buttonLink = $"{this.Request.Scheme}://{this.Request.Host}{this.Request.PathBase}" + emailTemplate.Where(x => x.SYSTEM_CODE == "BUTTON_LINK").First().SYSTEM_VALUE
                                 .Replace("{DOCUMENT_CODE}", documentMaintenance.DOCUMENT_CODE);
 
-                            if (NotificationSettingRepo.Instance.IsEmailEnabled("DOCUMENT_APPROVAL_REQUEST", db))
+                            if (user.CAN_EMAIL && NotificationSettingRepo.Instance.IsEmailEnabled("DOCUMENT_APPROVAL_REQUEST", db))
                                 backgroundJobClient.Enqueue(() => EmailService.SendEmailAsync(toAddresses, subject, title, body, buttonLink));
 
                             IList<MSystem> notificationTemplate = MSystemRepo.Instance.Search(new MSystem { SYSTEM_TYPE = "DOCUMENT_APPROVAL_REQUEST_NOTIFICATION" }, db, null, null);
@@ -1208,7 +1322,6 @@ namespace DMS.Controllers
                             {
                                 _hubContext.Clients.Group(user.USERNAME).SendAsync("ReceiveMessage", "New document approval request, check notification!");
                             }
-                        }
                         }
                     }
                 }
@@ -1313,12 +1426,8 @@ namespace DMS.Controllers
             string approvalFlow = BuildApprovalFlowHtml(approvalDetails, mode != "approve");
 
             // Penerima: pengusul (DOCUMENT_CREATOR) + penginput (CREATED_BY) kalau orangnya beda
-            List<User> recipients = new[] { documentMaintenance.DOCUMENT_CREATOR, documentMaintenance.CREATED_BY }
-                .Where(x => !string.IsNullOrEmpty(x))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Select(x => UserRepo.Instance.GetByKey(new User { USERNAME = x }, db))
-                .Where(x => x != null)
-                .ToList();
+            List<User> recipients = Services.NotificationRecipientService.ForUsernames(db,
+                documentMaintenance.DOCUMENT_CREATOR, documentMaintenance.CREATED_BY);
 
             IList<MSystem> emailTemplate = MSystemRepo.Instance.Search(new MSystem { SYSTEM_TYPE = "DOCUMENT_APPROVE_REJECT_EMAIL_TEMPLATE" }, db, null, null);
             IList<MSystem> notificationTemplate = MSystemRepo.Instance.Search(new MSystem { SYSTEM_TYPE = "DOCUMENT_APPROVE_REJECT_NOTIFICATION" }, db, null, null);
@@ -1333,7 +1442,7 @@ namespace DMS.Controllers
 
             foreach (User user in recipients)
             {
-                if (emailEnabled && !string.IsNullOrEmpty(user.EMAIL))
+                if (emailEnabled && user.CAN_EMAIL)
                 {
                     List<string> toAddresses = new List<string> { user.EMAIL };
                     string body = emailTemplate.Where(x => x.SYSTEM_CODE == "BODY").First().SYSTEM_VALUE
@@ -1618,6 +1727,12 @@ namespace DMS.Controllers
 
             try
             {
+                string webRootPath = Environment.WebRootPath;
+                string fullPath = Services.UploadPath.Resolve(webRootPath, documentMaintenance.FILE_PATH);  // path dari request, dibatasi ke folder upload
+
+                // checked before the log, so a missing file is not counted as a download
+                if (!System.IO.File.Exists(fullPath)) return DocumentNotFoundPage();
+
                 DocumentLog documentLog = new DocumentLog
                 {
                     DOCUMENT_TRANSACTION_ID = documentMaintenance.DOCUMENT_TRANSACTION_ID,
@@ -1627,20 +1742,9 @@ namespace DMS.Controllers
                 result = insertDocumentLog(documentLog, type);
                 if (!result.status)
                 {
-                    Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                    ViewBag.ErrorMessage = result.message;
-                    return View("Error500");
+                    return DocumentMessagePage("Document cannot be opened", result.message);
                 }
 
-                string webRootPath = Environment.WebRootPath;
-                string fullPath = Services.UploadPath.Resolve(webRootPath, documentMaintenance.FILE_PATH);  // path dari request, dibatasi ke folder upload
-
-                if (!System.IO.File.Exists(fullPath))
-                {
-                    Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                    ViewBag.ErrorMessage = "File Not Found";
-                    return View("Error500");
-                }
 
                 string[] split = documentMaintenance.FILE_PATH.Split("/");
                 string fileName = split[4];
@@ -1674,8 +1778,7 @@ namespace DMS.Controllers
             catch (Exception ex)
             {
                 Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                ViewBag.ErrorMessage = ex.Message;
-                return View("Error500");
+                return DocumentMessagePage("Document cannot be opened", ex.Message);
             }
         }
 
@@ -1810,7 +1913,40 @@ namespace DMS.Controllers
                 ? "~/Views/Preview/PDFBookPreview.cshtml"
                 : "~/Views/Preview/PDFPreview.cshtml";
 
-        public IActionResult ViewAttachment(DocumentMaintenance documentMaintenance, string type)
+        /// <summary>
+        /// What the document viewer shows next to the number in its header (2026-11-26): status, the
+        /// document date, the owning department, the system and the copy the stamps make of it. JSON for
+        /// the view, which hands it to the popup around it.
+        /// </summary>
+        private string BookViewerInfo(int? transactionId, string master, string controlled, string obsolete, bool rejectedByQms = false)
+        {
+            var r = transactionId == null ? null : Services.OrgChangeService.Query(db, @"
+                SELECT D.DOCUMENT_CODE, D.DOCUMENT_TRANSACTION_NAME, D.REVISION, D.DOCUMENT_DATE, D.DEPARTMENT_NAME,
+                       ISNULL(D.MGMT_SYSTEM, 'QMS') AS MGMT_SYSTEM, ISNULL(S.SYSTEM_VALUE, D.STATUS) AS STATUS_NAME, D.STATUS
+                FROM dbo.TB_R_DOCUMENT D
+                LEFT JOIN dbo.TB_M_SYSTEM S ON S.SYSTEM_TYPE = 'DOC_STATUS' AND S.SYSTEM_CODE = D.STATUS
+                WHERE D.DOCUMENT_TRANSACTION_ID = @ID", ("@ID", transactionId.Value)).FirstOrDefault();
+            string copy = obsolete != null ? "Obsolete"
+                : controlled != null && controlled.IndexOf("UNCONTROLLED", StringComparison.OrdinalIgnoreCase) >= 0 ? "Uncontrolled copy"
+                : controlled != null ? "Controlled copy"
+                : master != null ? "Master" : null;
+            return System.Text.Json.JsonSerializer.Serialize(new
+            {
+                code = r?["DOCUMENT_CODE"] as string,
+                name = r?["DOCUMENT_TRANSACTION_NAME"] as string,
+                revision = r?["REVISION"] is int rev ? rev : (int?)null,
+                status = rejectedByQms ? "Rejected by QMS" : obsolete != null ? "Obsolete" : r?["STATUS_NAME"] as string,
+                statusCode = rejectedByQms ? "2" : obsolete != null ? "4" : (r?["STATUS"] as string)?.Trim(),
+                date = (r?["DOCUMENT_DATE"] as DateTime?)?.ToString("dd MMM yyyy"),
+                department = r?["DEPARTMENT_NAME"] as string,
+                system = r?["MGMT_SYSTEM"] as string,
+                copy
+            });
+        }
+
+        // markup = a P4D registration: the viewer shows the QMS markup layer (2026-12-10); who may see
+        // or change it is checked by P4DMaintenance/GetMarkup, AddMark and DeleteMark.
+        public IActionResult ViewAttachment(DocumentMaintenance documentMaintenance, string type, int? markup = null)
         {
             DBResult result;
 
@@ -1821,6 +1957,12 @@ namespace DMS.Controllers
 
             try
             {
+                string webRootPath = Environment.WebRootPath;
+                string fullPath = Services.UploadPath.Resolve(webRootPath, documentMaintenance.FILE_PATH);  // path dari request, dibatasi ke folder upload
+
+                // checked before the log, so a missing file is not counted as a view
+                if (!System.IO.File.Exists(fullPath)) return DocumentNotFoundPage();
+
                 DocumentLog documentLog = new DocumentLog
                 {
                     DOCUMENT_TRANSACTION_ID = documentMaintenance.DOCUMENT_TRANSACTION_ID,
@@ -1830,20 +1972,9 @@ namespace DMS.Controllers
                 result = insertDocumentLog(documentLog, type);
                 if (!result.status)
                 {
-                    Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                    ViewBag.ErrorMessage = result.message;
-                    return View("Error500");
+                    return DocumentMessagePage("Document cannot be opened", result.message);
                 }
 
-                string webRootPath = Environment.WebRootPath;
-                string fullPath = Services.UploadPath.Resolve(webRootPath, documentMaintenance.FILE_PATH);  // path dari request, dibatasi ke folder upload
-
-                if (!System.IO.File.Exists(fullPath))
-                {
-                    Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                    ViewBag.ErrorMessage = "File Not Found";
-                    return View("Error500");
-                }
 
                 // Audit trail akses (2026-11-06)
                 Services.DocumentAccessLogService.Log(db, HttpContext, Services.DocumentAccessLogService.View,
@@ -1865,114 +1996,51 @@ namespace DMS.Controllers
                 // Stempel gambar MASTER (kiri-atas) dan CONTROLLED COPY / OBSOLETE
                 // (tengah-bawah); aturannya di ResolveStamps (2026-11-10).
                 var (masterStampPath, controlledCopyStampPath, obsoleteStampPath) =
-                    ResolveStamps(webRootPath, currentDocument, isObsolete, type);
+                    ResolveStamps(webRootPath, currentDocument, isObsolete, type, documentMaintenance.DOCUMENT_TRANSACTION_ID);
                 var stampLayout = StampLayoutFor(currentDocument, documentMaintenance);
 
-                string[] split = documentMaintenance.FILE_PATH.Split("/");
-                string fileName = split[4];
-                string extension = GetFileExtension(fileName);
-                string pengesahanModifiedfileNames, finalPath;
+                // A revision QMS rejected in P4D (2026-12-10): never in force, so ResolveStamps gives it
+                // no stamp, and the header says why - from any menu, with or without the markup.
+                bool rejectedByQms = RejectedByQms(documentMaintenance.DOCUMENT_TRANSACTION_ID);
 
-                if (extension.Equals("pdf"))
+                // The approval PDF: the source itself when it is a PDF, otherwise the shared cache
+                // TEMP_<name>.pdf, written through DevExpress (fields and signatures) when missing.
+                // Concurrency (2026-11-21): every view gets a copy of its own, stamped for this
+                // viewer, which is what the browser loads. Before, all viewers shared one
+                // TEMP_<name>_wm.pdf rewritten on every request, so two people opening the same
+                // document at the same time could get each other's stamp or a half-written file.
+                DBResult ensured = CopyApprovalPdf(webRootPath, fullPath, documentMaintenance, "view", out string serveRelative);
+                if (!ensured.status && ensured.message == Services.TemplateMarkerService.MissingMarkersMessage)
                 {
-                    string outputFileName = "/Upload/ATTACHMENT/DOCUMENT_TEMP/TEMP_" + fileName;
-                    string outputFullPath = DMS.Services.UploadPath.Root + outputFileName;
-
-                    if (System.IO.File.Exists(outputFullPath))
-                    {
-                        System.IO.File.Delete(outputFullPath);
-                    }
-
-                    // Copy the source file to the destination folder
-                    System.IO.File.Copy(fullPath, outputFullPath);
-
-
-                    pengesahanModifiedfileNames = outputFileName;
+                    // Tanpa penanda DCS_: tampilkan alasannya, jangan diam-diam membuka
+                    // file Excel mentah tanpa pengesahan.
+                    return Content(PreviewMessagePage("Dokumen tidak dapat ditampilkan", ensured.message), "text/html; charset=utf-8");
                 }
-                else
+                if (!ensured.status)
                 {
-
-                    // ✅ TAMBAHKAN INI: cek cache dulu
-                    string cachedPdfRelative = "/Upload/ATTACHMENT/DOCUMENT_TEMP/TEMP_"
-                        + fileName.Replace("." + extension, ".pdf");
-                    string cachedPdfFullPath = DMS.Services.UploadPath.Root + cachedPdfRelative;
-
-                    if (System.IO.File.Exists(cachedPdfFullPath))
-                    {
-                        string servePath = cachedPdfRelative;
-
-                        if (masterStampPath != null || controlledCopyStampPath != null || obsoleteStampPath != null)
-                        {
-                            string watermarkedRelative = cachedPdfRelative.Replace(".pdf", "_wm.pdf");
-                            string watermarkedFullPath = DMS.Services.UploadPath.Root + watermarkedRelative;
-                            System.IO.File.Copy(cachedPdfFullPath, watermarkedFullPath, overwrite: true);
-                            AddImageStamps(watermarkedFullPath, watermarkedFullPath, masterStampPath, controlledCopyStampPath, obsoleteStampPath, layout: stampLayout);
-                            servePath = watermarkedRelative;
-                        }
-
-                        ViewData["Title"] = "Document Preview";
-                        // Query-string cache-buster - file-nya SELALU di-regenerate ulang di
-                        // atas (overwrite: true) tiap request, tapi nama filenya tetap sama,
-                        // jadi tanpa ini browser bisa nyangkut nge-serve versi PDF lama dari
-                        // HTTP cache-nya sendiri walau isi file di server sudah beda (bug lama,
-                        // ketauan pas nambahin stempel gambar - request user 2026-08-09).
-                        ViewData["FilePath"] = servePath + "?v=" + DateTime.UtcNow.Ticks;
-                        return View(PdfPreviewView());
-                    }
-                    // ✅ SAMPAI SINI
-
-                    // Tulis field/tanda tangan pengesahan lewat DevExpress langsung dan
-                    // export ke PDF dari workbook yang sama di memory - TIDAK lagi lewat
-                    // NPOI simpan-ke-file lalu DevExpress baca-ulang (lihat
-                    // GeneratePengesahanPdf untuk alasannya: kombinasi itu terbukti bisa
-                    // menghasilkan PDF 0 halaman untuk workbook kompleks, Aug 2026).
-                    string pengesahanPdfRelative = "/Upload/ATTACHMENT/DOCUMENT_TEMP/TEMP_"
-                        + System.IO.Path.GetFileNameWithoutExtension(fileName) + ".pdf";
-                    string pengesahanPdfFullPath = DMS.Services.UploadPath.Root + pengesahanPdfRelative;
-
-                    result = GeneratePengesahanPdf(webRootPath, documentMaintenance.FILE_PATH, documentMaintenance, pengesahanPdfFullPath);
-                    if (!result.status && result.message == Services.TemplateMarkerService.MissingMarkersMessage)
-                    {
-                        // Tanpa penanda DCS_: tampilkan alasannya, jangan diam-diam membuka
-                        // file Excel mentah tanpa pengesahan.
-                        return Content(PreviewMessagePage("Dokumen tidak dapat ditampilkan", result.message), "text/html; charset=utf-8");
-                    }
-                    if (!result.status)
-                    {
-                        // Fallback ke Excel viewer kalau convert tetap gagal (Aug 2026).
-                        return RedirectToAction("ExcelViewerPreview", new { filePath = documentMaintenance.FILE_PATH });
-                    }
-
-                    pengesahanModifiedfileNames = pengesahanPdfRelative;
-                    extension = "pdf";
+                    // Fallback ke Excel viewer kalau convert tetap gagal (Aug 2026).
+                    return RedirectToAction("ExcelViewerPreview", new { filePath = documentMaintenance.FILE_PATH });
                 }
-                // Ganti bagian ini:
-                // finalPath = webRootPath + pengesahanModifiedfileNames.Replace(extension, "pdf");
-                // if (type == "3") AddWatermark(finalPath, finalPath, "CONTROLLED COPY");
-
-                string convertedRelative = pengesahanModifiedfileNames.Replace(extension, "pdf");
-                string convertedFullPath = DMS.Services.UploadPath.Root + convertedRelative;
-                string serveRelative = convertedRelative;
 
                 if (masterStampPath != null || controlledCopyStampPath != null || obsoleteStampPath != null)
                 {
-                    string watermarkedRelative = convertedRelative.Replace(".pdf", "_wm.pdf");
-                    string watermarkedFullPath = DMS.Services.UploadPath.Root + watermarkedRelative;
-                    System.IO.File.Copy(convertedFullPath, watermarkedFullPath, overwrite: true);
-                    AddImageStamps(watermarkedFullPath, watermarkedFullPath, masterStampPath, controlledCopyStampPath, obsoleteStampPath, layout: stampLayout);
-                    serveRelative = watermarkedRelative;
+                    string serveFullPath = DMS.Services.UploadPath.Root + serveRelative;
+                    AddImageStamps(serveFullPath, serveFullPath, masterStampPath, controlledCopyStampPath, obsoleteStampPath, layout: stampLayout);
                 }
+                AddDocumentQr(DMS.Services.UploadPath.Root + serveRelative, stampLayout, documentMaintenance.DOCUMENT_TRANSACTION_ID);
 
+                // the reading viewer (2026-11-26) shows status, date, owner and the copy it is in its header
+                ViewData["DocInfo"] = BookViewerInfo(documentMaintenance.DOCUMENT_TRANSACTION_ID, masterStampPath, controlledCopyStampPath, obsoleteStampPath, rejectedByQms);
                 ViewData["Title"] = "Document Preview";
-                // Cache-buster - lihat komentar di cabang cached-PDF di atas.
-                ViewData["FilePath"] = serveRelative + "?v=" + DateTime.UtcNow.Ticks;
+                // a new file name per request, so the browser never serves an older copy from its cache
+                ViewData["FilePath"] = serveRelative;
+                if (markup > 0) ViewData["MarkupCtrlId"] = markup;
                 return View(PdfPreviewView());
             }
             catch (Exception ex)
             {
                 Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                ViewBag.ErrorMessage = ex.Message;
-                return View("Error500");
+                return DocumentMessagePage("Document cannot be opened", ex.Message);
             }
         }
 
@@ -1990,9 +2058,7 @@ namespace DMS.Controllers
 
             if (!System.IO.File.Exists(fullPath))
             {
-                Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                ViewBag.ErrorMessage = "File Not Found";
-                return View("Error500");
+                return DocumentNotFoundPage();
             }
 
             ViewData["Title"] = "Spreadsheet Preview";
@@ -2024,9 +2090,7 @@ namespace DMS.Controllers
 
             if (!System.IO.File.Exists(fullPath))
             {
-                Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                ViewBag.ErrorMessage = "File Not Found";
-                return View("Error500");
+                return DocumentNotFoundPage();
             }
 
             // Bundled spreadsheet-viewer JS lib cuma paham format OOXML (.xlsx) -
@@ -2220,6 +2284,50 @@ namespace DMS.Controllers
 
         // Red of the stamps, for the note lines under CONTROLLED / UNCONTROLLED COPY.
         private static XBrush StampNoteBrush() => new XSolidBrush(XColor.FromArgb(220, 198, 40, 40));
+
+        // ---------- Document QR code (request Hendra 2026-11-27, Services/DocumentQrService) ----------
+
+        // Link in the QR of a document revision (copyNo: numbered controlled copy).
+        private string DocumentQrUrl(string documentCode, int? revision, int? copyNo = null) =>
+            !Services.DocumentQrService.Enabled || string.IsNullOrWhiteSpace(documentCode) ? null
+                : Services.DocumentQrService.Url(Services.DocumentQrService.BaseUrl(db, Request), documentCode, revision, copyNo);
+
+        // Puts the QR on every page of a stamped PDF. Never stops the document from opening.
+        private void AddDocumentQr(string pdfPath, Services.StampLayoutService.Layout layout, string documentCode, int? revision, int? copyNo = null)
+        {
+            try
+            {
+                string url = DocumentQrUrl(documentCode, revision, copyNo);
+                if (url != null && System.IO.File.Exists(pdfPath)) Services.DocumentQrService.Stamp(pdfPath, layout, url);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("Document QR not added: " + ex.Message);
+            }
+        }
+
+        // Same, for a revision known by its transaction id: live in TB_R_DOCUMENT, or obsolete in
+        // TB_R_DOCUMENT_HISTORY.
+        private void AddDocumentQr(string pdfPath, Services.StampLayoutService.Layout layout, int? documentTransactionId)
+        {
+            if (documentTransactionId == null || !Services.DocumentQrService.Enabled) return;
+            try
+            {
+                var row = Services.OrgChangeService.Query(db, @"
+                    SELECT TOP 1 DOCUMENT_CODE, REVISION FROM (
+                        SELECT DOCUMENT_CODE, REVISION, 0 AS SRC, 0 AS ORD FROM dbo.TB_R_DOCUMENT WHERE DOCUMENT_TRANSACTION_ID = @ID
+                        UNION ALL
+                        SELECT DOCUMENT_CODE, REVISION, 1, DOCUMENT_HISTORY_ID FROM dbo.TB_R_DOCUMENT_HISTORY WHERE DOCUMENT_TRANSACTION_ID = @ID
+                    ) X ORDER BY SRC, ORD DESC", ("@ID", documentTransactionId.Value)).FirstOrDefault();
+                if (row == null) return;
+                AddDocumentQr(pdfPath, layout, row["DOCUMENT_CODE"] as string,
+                    row["REVISION"] == null || row["REVISION"] == DBNull.Value ? null : Convert.ToInt32(row["REVISION"]));
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("Document QR not added: " + ex.Message);
+            }
+        }
 
         // Layout of a document: the positions fixed on its revision at Accept in Document
         // Registration (first given row that has them), else the category of the first row that
@@ -2651,7 +2759,7 @@ namespace DMS.Controllers
                                         // tanda tangan (mis. IK/SOP/OPL/ACU) - kalau ditulis
                                         // langsung akan gagal/nggak nempel, jadi tetap perlu
                                         // dialihkan ke anchor merge itu.
-                                        DxWriteNameCellSafely(sheet, creatorNameRow, creatorNameCol, creatorNameMergeCol, creator.FULL_NAME);
+                                        DxWriteNameCellSafely(sheet, creatorNameRow, creatorNameCol, creatorNameMergeCol, Services.UserDocumentName.Of(db, creator));
                                     }
 
                                     if (!skipApproverPositionText)
@@ -2758,7 +2866,7 @@ namespace DMS.Controllers
 
                                     if (!skipApproverNameText)
                                     {
-                                        DxWriteNameCellSafely(sheet, nameRowIndex, nameColIndex, nameMergeColIndex, user.FULL_NAME);
+                                        DxWriteNameCellSafely(sheet, nameRowIndex, nameColIndex, nameMergeColIndex, Services.UserDocumentName.Of(db, user));
                                     }
 
                                     if (!skipApproverPositionText)
@@ -2902,7 +3010,7 @@ namespace DMS.Controllers
         /// downloaded it and when. Built in a private temp file, so concurrent views and downloads
         /// never share it.
         /// </summary>
-        private DBResult BuildUncontrolledPdf(string webRootPath, string sourceFullPath, DocumentMaintenance documentMaintenance, out byte[] bytes)
+        private DBResult BuildUncontrolledPdf(string webRootPath, string sourceFullPath, DocumentMaintenance documentMaintenance, out byte[] bytes, bool withMaster = false)
         {
             bytes = null;
             DBResult ensured = EnsureApprovalPdf(webRootPath, sourceFullPath, documentMaintenance, out string basePdf);
@@ -2911,8 +3019,12 @@ namespace DMS.Controllers
             DocumentMaintenance currentDocument = documentMaintenanceRepo
                 .Search(new DocumentMaintenance { DOCUMENT_TRANSACTION_ID = documentMaintenance.DOCUMENT_TRANSACTION_ID }, null, db, 1, 1)
                 .FirstOrDefault();
-            // No viewer type: an uncontrolled copy carries neither MASTER nor CONTROLLED COPY.
-            var (_, _, obsoleteStamp) = ResolveStamps(webRootPath, currentDocument, currentDocument == null, null);
+            // No viewer type: no CONTROLLED COPY. MASTER only on an obsolete revision, or when
+            // Document Control downloads it from Download PDF (withMaster, Hendra 2026-11-25).
+            var (obsoleteMaster, _, obsoleteStamp) = ResolveStamps(webRootPath, currentDocument, currentDocument == null, null,
+                documentMaintenance.DOCUMENT_TRANSACTION_ID);
+            string masterStamp = obsoleteMaster
+                ?? (withMaster && currentDocument != null && HasMasterCopy(currentDocument) ? webRootPath + StampMasterImage : null);
 
             string note = "This document is not controlled by the QMS - Document Control";
 
@@ -2920,7 +3032,9 @@ namespace DMS.Controllers
             try
             {
                 System.IO.File.Copy(basePdf, tempPdf);
-                AddImageStamps(tempPdf, tempPdf, null, null, obsoleteStamp, note, webRootPath + StampUncontrolledCopyImage, StampLayoutFor(currentDocument, documentMaintenance));
+                var layout = StampLayoutFor(currentDocument, documentMaintenance);
+                AddImageStamps(tempPdf, tempPdf, masterStamp, null, obsoleteStamp, note, webRootPath + StampUncontrolledCopyImage, layout);
+                AddDocumentQr(tempPdf, layout, documentMaintenance.DOCUMENT_TRANSACTION_ID);
                 bytes = System.IO.File.ReadAllBytes(tempPdf);
                 return new DBResult(true, "OK");
             }
@@ -3022,7 +3136,28 @@ namespace DMS.Controllers
                 int copies = Math.Max(1, line.COPY_QTY ?? 1);
                 string note = (header.REQUEST_NO ?? "") + " · Printed by " + username + " on " + DateTime.Now.ToString("dd MMM yyyy HH:mm")
                     + (isReprint ? " · REPRINT" : "");
-                byte[] bytes = BuildControlledCopies(basePdf, webRootPath + StampControlledCopyImage, copies, note, StampLayoutFor(document), out int pageCount);
+                // A controlled copy is a copy of the master: MASTER too, like Download PDF (Hendra 2026-11-25).
+                // Stamped on a private copy - basePdf is the shared cache.
+                byte[] bytes;
+                int pageCount;
+                string masteredPdf = null;
+                try
+                {
+                    string sourcePdf = basePdf;
+                    if (HasMasterCopy(document))
+                    {
+                        masteredPdf = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "DCS_" + Guid.NewGuid().ToString("N") + ".pdf");
+                        System.IO.File.Copy(basePdf, masteredPdf);
+                        AddImageStamps(masteredPdf, masteredPdf, webRootPath + StampMasterImage, null, layout: StampLayoutFor(document));
+                        sourcePdf = masteredPdf;
+                    }
+                    bytes = BuildControlledCopies(sourcePdf, webRootPath + StampControlledCopyImage, copies, note, StampLayoutFor(document), out pageCount,
+                        DocumentQrUrl(document.DOCUMENT_CODE, document.REVISION));
+                }
+                finally
+                {
+                    if (masteredPdf != null && System.IO.File.Exists(masteredPdf)) System.IO.File.Delete(masteredPdf);
+                }
 
                 // Recorded only once the PDF exists, so a failed render never locks the line.
                 DBResult recorded = CopyRequestRepo.Instance.WebPrint(requestDetailId, pageCount, isReprint ? reprintReason.Trim() : null, username, db);
@@ -3055,7 +3190,7 @@ namespace DMS.Controllers
         /// Published documents. Posted from a form into a new tab.
         /// </summary>
         [HttpPost]
-        public IActionResult ExportPdf(int documentTransactionId, string purpose, string recipient, string notes, int? binderId = null)
+        public IActionResult ExportPdf(int documentTransactionId, string purpose, string recipient, string notes)
         {
             const string title = "Dokumen tidak dapat diunduh";
             string username = GetLoginUsername();
@@ -3068,17 +3203,6 @@ namespace DMS.Controllers
             notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
             if (!Services.DocumentExportService.IsPurpose(purpose))
                 return Content(PreviewMessagePage(title, "Pilih tujuan unduhan."), "text/html; charset=utf-8");
-
-            // Controlled copy filed in a binder (2026-11-15): the holder department of the binder
-            // is the recipient unless another one is typed.
-            if (purpose != Services.DocumentExportService.Controlled) binderId = null;
-            if (binderId != null)
-            {
-                string holder = Services.DocumentBinderService.HolderLabel(db, binderId.Value);
-                if (holder == null)
-                    return Content(PreviewMessagePage(title, "Binder yang dipilih bukan binder Controlled Copy."), "text/html; charset=utf-8");
-                recipient ??= holder;
-            }
 
             if (purpose == Services.DocumentExportService.Controlled && recipient == null)
                 return Content(PreviewMessagePage(title, "Controlled Copy wajib diisi penerimanya."), "text/html; charset=utf-8");
@@ -3109,7 +3233,7 @@ namespace DMS.Controllers
                 string suffix;
                 if (purpose == Services.DocumentExportService.Uncontrolled)
                 {
-                    DBResult built = BuildUncontrolledPdf(webRootPath, fullPath, document, out bytes);
+                    DBResult built = BuildUncontrolledPdf(webRootPath, fullPath, document, out bytes, withMaster: true);
                     if (!built.status)
                         return Content(PreviewMessagePage(title, built.message), "text/html; charset=utf-8");
                     Services.DocumentExportService.Record(db, documentTransactionId, document.DOCUMENT_CODE, document.REVISION,
@@ -3124,7 +3248,7 @@ namespace DMS.Controllers
 
                     // Numbered only once the approval PDF exists, so a failed render never uses up a number.
                     int? copyNo = Services.DocumentExportService.Record(db, documentTransactionId, document.DOCUMENT_CODE, document.REVISION,
-                        purpose, recipient, notes, username, binderId);
+                        purpose, recipient, notes, username);
 
                     string tempPdf = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "DCS_" + Guid.NewGuid().ToString("N") + ".pdf");
                     try
@@ -3139,11 +3263,17 @@ namespace DMS.Controllers
                         }
                         else
                         {
+                            // A controlled copy is a copy of the master: it shows MASTER too (Hendra 2026-11-25).
+                            if (HasMasterCopy(document))
+                                AddImageStamps(tempPdf, tempPdf, webRootPath + StampMasterImage, null, layout: StampLayoutFor(document));
                             string note = "Copy No. " + copyNo + " · To: " + recipient
                                 + " · Issued by " + username + " on " + DateTime.Now.ToString("dd MMM yyyy HH:mm");
                             StampNumberedControlledCopy(tempPdf, webRootPath + StampControlledCopyImage, note, StampLayoutFor(document));
                             suffix = "CONTROLLED COPY " + copyNo?.ToString("00");
                         }
+                        // the copy number goes into the QR, so a scan tells whether this copy is still in circulation
+                        AddDocumentQr(tempPdf, StampLayoutFor(document), document.DOCUMENT_CODE, document.REVISION,
+                            purpose == Services.DocumentExportService.Controlled ? copyNo : null);
                         bytes = System.IO.File.ReadAllBytes(tempPdf);
                     }
                     finally
@@ -3167,6 +3297,12 @@ namespace DMS.Controllers
                 return Content(PreviewMessagePage(title, ex.Message), "text/html; charset=utf-8");
             }
         }
+
+        // The master copy exists once QMS has received the registration or the document is Published
+        // (same rule as ResolveStamps). A migrated scan carries the paper MASTER stamp already.
+        private bool HasMasterCopy(DocumentMaintenance document) =>
+            !Services.DocumentAccessService.IsMigrated(db, document.DOCUMENT_TRANSACTION_ID)
+            && (document.STATUS == "5" || Services.DocumentAccessService.IsReceivedByQms(db, document.DOCUMENT_TRANSACTION_ID));
 
         // CONTROLLED COPY stamp on every page where the Stamp Layout puts it, with the copy
         // number, recipient and issuer under it (same drawing as BuildControlledCopies).
@@ -3198,7 +3334,8 @@ namespace DMS.Controllers
 
         // COPY_QTY copies of the approval PDF in one file. Each copy is imported from a fresh
         // reader so the stamps of one copy never land on the pages of another.
-        private static byte[] BuildControlledCopies(string basePdf, string stampImagePath, int copies, string note, Services.StampLayoutService.Layout layout, out int pageCount)
+        private static byte[] BuildControlledCopies(string basePdf, string stampImagePath, int copies, string note, Services.StampLayoutService.Layout layout, out int pageCount,
+            string qrUrl = null)
         {
             if (PdfSharp.Fonts.GlobalFontSettings.FontResolver is not CustomFontResolver)
                 PdfSharp.Fonts.GlobalFontSettings.FontResolver = new CustomFontResolver();
@@ -3207,6 +3344,7 @@ namespace DMS.Controllers
             using PdfDocument output = new PdfDocument();
             output.Version = 17;
             using XImage stamp = XImage.FromFile(stampImagePath);
+            using XImage qr = qrUrl == null ? null : Services.DocumentQrService.Image(qrUrl);
 
             for (int copy = 1; copy <= copies; copy++)
             {
@@ -3218,6 +3356,7 @@ namespace DMS.Controllers
                     PdfPage page = output.AddPage(sourcePage);
                     using XGraphics gfx = XGraphics.FromPdfPage(page);
                     DrawControlledCopyStamp(gfx, page, ++pageNo, stamp, "Copy " + copy + " of " + copies + " · " + note, layout);
+                    if (qr != null) Services.DocumentQrService.Draw(gfx, layout, page, pageNo, qr);
                 }
             }
 
@@ -3238,10 +3377,28 @@ namespace DMS.Controllers
                 return new DBResult(true, "OK");
             }
 
-            basePdf = DMS.Services.UploadPath.Root + "/Upload/ATTACHMENT/DOCUMENT_TEMP/TEMP_"
-                + System.IO.Path.GetFileNameWithoutExtension(fileName) + ".pdf";
-            if (System.IO.File.Exists(basePdf)) return new DBResult(true, "OK");
-            return GeneratePengesahanPdf(webRootPath, documentMaintenance.FILE_PATH, documentMaintenance, basePdf);
+            basePdf = ApprovalPdfCachePath(sourceFullPath);
+            // built once under a lock, never seen half written (PreviewFileService, 2026-11-21)
+            return Services.PreviewFileService.EnsureCache(basePdf,
+                building => GeneratePengesahanPdf(webRootPath, documentMaintenance.FILE_PATH, documentMaintenance, building));
+        }
+
+        private static string ApprovalPdfCachePath(string sourceFullPath) =>
+            DMS.Services.UploadPath.Root + Services.PreviewFileService.TempFolder + "TEMP_"
+            + System.IO.Path.GetFileNameWithoutExtension(sourceFullPath) + ".pdf";
+
+        // The approval PDF (see EnsureApprovalPdf) copied to a work file of this request's own, to
+        // stamp and hand to the browser (view / print, concurrency fix 2026-11-21).
+        private DBResult CopyApprovalPdf(string webRootPath, string sourceFullPath, DocumentMaintenance documentMaintenance,
+            string kind, out string workRelative)
+        {
+            string baseName = System.IO.Path.GetFileNameWithoutExtension(sourceFullPath);
+            if (GetFileExtension(System.IO.Path.GetFileName(sourceFullPath)).Equals("pdf", StringComparison.OrdinalIgnoreCase))
+                return Services.PreviewFileService.CopyToWorkFile(sourceFullPath, baseName, kind, null, out workRelative);
+
+            return Services.PreviewFileService.CopyToWorkFile(ApprovalPdfCachePath(sourceFullPath), baseName, kind,
+                building => GeneratePengesahanPdf(webRootPath, documentMaintenance.FILE_PATH, documentMaintenance, building),
+                out workRelative);
         }
 
         // The Excel previews hand the whole source file to the browser, so they follow the
@@ -3294,10 +3451,34 @@ namespace DMS.Controllers
         /// no longer holds the stamp back (before: only after every department acknowledged).</item>
         /// </list>
         /// </summary>
-        private (string master, string controlledCopy, string obsolete) ResolveStamps(
-            string webRootPath, DocumentMaintenance currentDocument, bool isObsolete, string viewerType)
+        /// <summary>
+        /// The P4D registration of this revision was rejected by QMS and it was never accepted or
+        /// sent (2026-12-10). Registrations retired with the revision count too; a revision that
+        /// never had a registration (older or migrated documents) is not "rejected".
+        /// </summary>
+        private bool RejectedByQms(int? transactionId)
         {
-            if (isObsolete) return (null, null, webRootPath + StampObsoleteImage);
+            if (transactionId == null) return false;
+            object value = Services.OrgChangeService.Scalar(db, @"
+                SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.TB_R_CTRL_DOCUMENT WHERE DOCUMENT_TRANSACTION_ID = @t AND ISNULL(OPERATION_TYPE, 1) = 1 AND STATUS = '3')
+                             AND NOT EXISTS (SELECT 1 FROM dbo.TB_R_CTRL_DOCUMENT WHERE DOCUMENT_TRANSACTION_ID = @t AND ISNULL(OPERATION_TYPE, 1) = 1 AND STATUS IN ('2', '5', '6'))
+                            THEN 1 ELSE 0 END", ("@t", transactionId.Value));
+            return Convert.ToInt32(value) == 1;
+        }
+
+        private (string master, string controlledCopy, string obsolete) ResolveStamps(
+            string webRootPath, DocumentMaintenance currentDocument, bool isObsolete, string viewerType, int? obsoleteTransactionId = null)
+        {
+            // A revision QMS rejected in P4D and never accepted was never the master nor in force:
+            // no stamp at all, also once it is in the history (Hendra 2026-12-10).
+            if (RejectedByQms(isObsolete ? obsoleteTransactionId : currentDocument?.DOCUMENT_TRANSACTION_ID))
+                return (null, null, null);
+
+            // An obsolete revision was the master copy: it keeps MASTER next to OBSOLETE (Hendra
+            // 2026-11-25). A migrated scan already carries the paper MASTER stamp.
+            if (isObsolete)
+                return (Services.DocumentAccessService.IsMigrated(db, obsoleteTransactionId) ? null : webRootPath + StampMasterImage,
+                        null, webRootPath + StampObsoleteImage);
 
             int? id = currentDocument.DOCUMENT_TRANSACTION_ID;
             bool isPublished = currentDocument.STATUS == "5";
@@ -3554,7 +3735,7 @@ namespace DMS.Controllers
                 using (var cmd = db.Database.GetDbConnection().CreateCommand())
                 {
                     if (cmd.Connection.State != System.Data.ConnectionState.Open) cmd.Connection.Open();
-                    cmd.CommandText = "SELECT TOP 1 U.USERNAME, U.FULL_NAME, U.SIGNATURE_PATH " +
+                    cmd.CommandText = "SELECT TOP 1 U.USERNAME, COALESCE(NULLIF(LTRIM(RTRIM(U.DOCUMENT_NAME)), ''), U.FULL_NAME), U.SIGNATURE_PATH " +
                         "FROM TB_M_USER_POS UP JOIN TB_M_USER U ON UP.USERNAME = U.USERNAME " +
                         "WHERE UP.POSITION_ID = 4 AND UP.DIVISION = @div";
                     var divParam = cmd.CreateParameter();
@@ -3639,7 +3820,7 @@ namespace DMS.Controllers
                 if (cmd.Connection.State != System.Data.ConnectionState.Open) cmd.Connection.Open();
                 // Kepala Divisi dicari lewat POSITION_ID=4 (Div. Head), pola sama
                 // persis seperti WriteRelatedDivisionSection di atas.
-                cmd.CommandText = "SELECT RD.DIVISION_CODE, RD.ACKNOWLEDGED_FLAG, U.FULL_NAME, U.SIGNATURE_PATH " +
+                cmd.CommandText = "SELECT RD.DIVISION_CODE, RD.ACKNOWLEDGED_FLAG, COALESCE(NULLIF(LTRIM(RTRIM(U.DOCUMENT_NAME)), ''), U.FULL_NAME), U.SIGNATURE_PATH " +
                     "FROM TB_R_DOCUMENT_RELATED_DIVISION RD " +
                     "OUTER APPLY (SELECT TOP 1 UP.USERNAME FROM TB_M_USER_POS UP WHERE UP.POSITION_ID = 4 AND UP.DIVISION = RD.DIVISION_CODE) DH " +
                     "LEFT JOIN TB_M_USER U ON U.USERNAME = DH.USERNAME " +
@@ -3744,7 +3925,7 @@ namespace DMS.Controllers
             // signKind/signRef menunjuk tanda tangan itu; signKind null = belum ditandatangani.
             Services.TemplateMarkerService.BoxFill Fill(User person, string signKind, string signRef) => person == null ? null : new Services.TemplateMarkerService.BoxFill
             {
-                FullName = person.FULL_NAME,
+                FullName = Services.UserDocumentName.Of(db, person),
                 PositionName = person.POSITION_NAME,
                 SignatureFullPath = signKind == null ? null : SignatureImage(documentMaintenance.DOCUMENT_TRANSACTION_ID, signKind, signRef),
             };
@@ -3872,14 +4053,25 @@ namespace DMS.Controllers
         private void DxAddPicture(DevExpress.Spreadsheet.Worksheet sheet, string imagePath, DevExpress.Spreadsheet.CellRange targetRange)
             => Services.TemplateMarkerService.AddPicture(sheet, imagePath, targetRange);
 
+        // Shown inside the document viewer instead of the application error page (2026-12-09)
+        private IActionResult DocumentNotFoundPage()
+        {
+            Response.StatusCode = (int)HttpStatusCode.NotFound;
+            return Content(PreviewMessagePage("Document not found",
+                "The file for this document is not available. Please contact Document Control.", info: true), "text/html; charset=utf-8");
+        }
+
+        private IActionResult DocumentMessagePage(string title, string message) =>
+            Content(PreviewMessagePage(title, (message ?? "").Replace("ERROR: ", "")), "text/html; charset=utf-8");
+
         // Halaman pesan sederhana untuk tab preview dokumen (dibuka di tab baru, tanpa layout).
-        private static string PreviewMessagePage(string title, string message)
+        private static string PreviewMessagePage(string title, string message, bool info = false)
         {
             string enc(string s) => System.Net.WebUtility.HtmlEncode(s);
             return "<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
                 + "<title>" + enc(title) + "</title>"
                 + "<style>body{margin:0;font-family:Inter,Segoe UI,Arial,sans-serif;background:#F5F7FA;color:#1F2933;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px;box-sizing:border-box}"
-                + ".box{max-width:560px;background:#fff;border:1px solid #E4E7EB;border-left:4px solid #D64545;border-radius:8px;padding:24px}"
+                + ".box{max-width:560px;background:#fff;border:1px solid #E4E7EB;border-left:4px solid " + (info ? "#2E75B6" : "#D64545") + ";border-radius:8px;padding:24px}"
                 + "h1{font-size:18px;margin:0 0 8px}p{font-size:14px;line-height:1.6;margin:0}</style></head>"
                 + "<body><div class=\"box\"><h1>" + enc(title) + "</h1><p>" + enc(message) + "</p></div></body></html>";
         }
@@ -3890,8 +4082,22 @@ namespace DMS.Controllers
         /// (supaya ditolak di awal, bukan menghasilkan PDF pengesahan kosong),
         /// atau null jika valid / tidak relevan (bukan file Excel).
         /// </summary>
-        private string ValidateTemplateConfiguration(IFormFile file, int? documentId)
+        /// <summary>The uploaded file run through TemplateAutoMarkService against its category template.</summary>
+        private (Services.TemplateAutoMarkService.Result Result, byte[] Marked) AutoMarkUpload(IFormFile file, int? documentId)
         {
+            byte[] original;
+            using (var ms = new MemoryStream())
+            {
+                file.CopyTo(ms);
+                original = ms.ToArray();
+            }
+            string templatePath = Services.TemplateAutoMarkService.CategoryTemplatePath(db, Environment.WebRootPath, documentId);
+            return Services.TemplateAutoMarkService.MarkFile(original, Path.GetExtension(file.FileName).ToLowerInvariant(), templatePath);
+        }
+
+        private string ValidateTemplateConfiguration(IFormFile file, int? documentId, out byte[] autoMarkedFile)
+        {
+            autoMarkedFile = null;
             string extension = Path.GetExtension(file.FileName).ToLower();
             if (extension != ".xls" && extension != ".xlsx") return null;
             if (documentId == null) return null;
@@ -3923,7 +4129,17 @@ namespace DMS.Controllers
             // memakai tata letak khusus + konfigurasi ROW/COL di bawah.
             if (hasDcsMarkers) return null;
             if (Services.TemplateMarkerService.RequiresMarkers(documentId))
-                return Services.TemplateMarkerService.MissingMarkersMessage;
+            {
+                // An old file without markers gets them from the category template when every
+                // label is found in it; otherwise it is refused, naming what is missing (2026-12-10).
+                var marked = AutoMarkUpload(file, documentId);
+                if (marked.Result.Ok)
+                {
+                    autoMarkedFile = marked.Marked;
+                    return null;
+                }
+                return marked.Result.FailureMessage();
+            }
 
             int orientation = coverSheet.PrintSetup.Landscape ? 1 : 0;
             string orientationName = orientation == 1 ? "Landscape" : "Portrait";
@@ -4897,80 +5113,24 @@ namespace DMS.Controllers
 
                 // Same stamps as ViewAttachment, see ResolveStamps.
                 var (masterStampPath, controlledCopyStampPath, obsoleteStampPath) =
-                    ResolveStamps(webRootPath, currentDocument, isObsolete, type);
+                    ResolveStamps(webRootPath, currentDocument, isObsolete, type, documentMaintenance.DOCUMENT_TRANSACTION_ID);
                 var stampLayout = StampLayoutFor(currentDocument, documentMaintenance);
 
-                string[] split = documentMaintenance.FILE_PATH.Split("/");
-                string fileName = split[4];
-                string extension = GetFileExtension(fileName);
-                string pengesahanModifiedfileNames;
+                // Same approval PDF as ViewAttachment (EnsureApprovalPdf), then a copy of this
+                // request's own, stamped for it (concurrency, 2026-11-21): before, every print wrote
+                // the shared TEMP_<name>_print_wm.pdf / _x<n>.pdf - and for a PDF source stamped
+                // TEMP_<name>.pdf in place - so simultaneous prints and views mixed their stamps.
+                result = CopyApprovalPdf(webRootPath, fullPath, documentMaintenance, "print", out string pengesahanModifiedfileNames);
+                if (!result.status)
+                    return Json(new { status = false, message = result.message });
 
-                if (extension.Equals("pdf"))
+                string printBaseName = System.IO.Path.GetFileNameWithoutExtension(fullPath);
+                if (masterStampPath != null || controlledCopyStampPath != null || obsoleteStampPath != null)
                 {
-                    string outputFileName = "/Upload/ATTACHMENT/DOCUMENT_TEMP/TEMP_" + fileName;
-                    string outputFullPath = DMS.Services.UploadPath.Root + outputFileName;
-                    if (System.IO.File.Exists(outputFullPath))
-                        System.IO.File.Delete(outputFullPath);
-                    System.IO.File.Copy(fullPath, outputFullPath);
-
-                    // outputFullPath sudah salinan sekali-pakai (bukan file asli/cache
-                    // bersama), jadi aman di-watermark/stempel langsung di tempat.
-                    if (masterStampPath != null || controlledCopyStampPath != null || obsoleteStampPath != null)
-                        AddImageStamps(outputFullPath, outputFullPath, masterStampPath, controlledCopyStampPath, obsoleteStampPath, layout: stampLayout);
-
-                    pengesahanModifiedfileNames = outputFileName;
+                    string stampedFullPath = DMS.Services.UploadPath.Root + pengesahanModifiedfileNames;
+                    AddImageStamps(stampedFullPath, stampedFullPath, masterStampPath, controlledCopyStampPath, obsoleteStampPath, layout: stampLayout);
                 }
-                else
-                {
-                    // Cek cache
-                    string cachedPdfRelative = "/Upload/ATTACHMENT/DOCUMENT_TEMP/TEMP_"
-                        + fileName.Replace("." + extension, ".pdf");
-                    string cachedPdfFullPath = DMS.Services.UploadPath.Root + cachedPdfRelative;
-
-                    if (System.IO.File.Exists(cachedPdfFullPath))
-                    {
-                        pengesahanModifiedfileNames = cachedPdfRelative;
-
-                        if (masterStampPath != null || controlledCopyStampPath != null || obsoleteStampPath != null)
-                        {
-                            // Jangan watermark/stempel file cache-nya langsung - file itu
-                            // dipakai bersama oleh request lain yang belum tentu butuh
-                            // stempel yang sama. Salin dulu ke path sendiri, sama seperti
-                            // pola di ViewAttachment.
-                            string watermarkedRelative = cachedPdfRelative.Replace(".pdf", "_print_wm.pdf");
-                            string watermarkedFullPath = DMS.Services.UploadPath.Root + watermarkedRelative;
-                            System.IO.File.Copy(cachedPdfFullPath, watermarkedFullPath, overwrite: true);
-                            AddImageStamps(watermarkedFullPath, watermarkedFullPath, masterStampPath, controlledCopyStampPath, obsoleteStampPath, layout: stampLayout);
-                            pengesahanModifiedfileNames = watermarkedRelative;
-                        }
-                    }
-                    else
-                    {
-                        // Sama seperti ViewAttachment - tulis field/tanda tangan langsung
-                        // lewat DevExpress dan export dari workbook yang sama, tanpa
-                        // round-trip lewat NPOI (lihat GeneratePengesahanPdf).
-                        string pengesahanPdfRelative = "/Upload/ATTACHMENT/DOCUMENT_TEMP/TEMP_"
-                            + System.IO.Path.GetFileNameWithoutExtension(fileName) + ".pdf";
-                        string pengesahanPdfFullPath = DMS.Services.UploadPath.Root + pengesahanPdfRelative;
-
-                        result = GeneratePengesahanPdf(webRootPath, documentMaintenance.FILE_PATH, documentMaintenance, pengesahanPdfFullPath);
-                        if (!result.status)
-                            return Json(new { status = false, message = result.message });
-
-                        pengesahanModifiedfileNames = pengesahanPdfRelative;
-
-                        // The new PDF IS the shared cache (TEMP_<name>.pdf) that the next view and
-                        // print reuse, so stamp a copy, like the cached branch above. Stamping it in
-                        // place left the stamps of this print in every later view (2026-11-10).
-                        if (masterStampPath != null || controlledCopyStampPath != null || obsoleteStampPath != null)
-                        {
-                            string watermarkedRelative = pengesahanPdfRelative.Replace(".pdf", "_print_wm.pdf");
-                            System.IO.File.Copy(pengesahanPdfFullPath, DMS.Services.UploadPath.Root + watermarkedRelative, overwrite: true);
-                            AddImageStamps(DMS.Services.UploadPath.Root + watermarkedRelative, DMS.Services.UploadPath.Root + watermarkedRelative, masterStampPath, controlledCopyStampPath, obsoleteStampPath, layout: stampLayout);
-                            pengesahanModifiedfileNames = watermarkedRelative;
-                        }
-                    }
-                }
+                AddDocumentQr(DMS.Services.UploadPath.Root + pengesahanModifiedfileNames, stampLayout, documentMaintenance.DOCUMENT_TRANSACTION_ID);
 
                 // ── Duplikasi halaman sesuai copy + watermark "COPY X of N" ──
                 string sourcePdfPath = DMS.Services.UploadPath.Root + pengesahanModifiedfileNames;
@@ -4979,9 +5139,8 @@ namespace DMS.Controllers
                 if (printCopy >= 1 && System.IO.File.Exists(sourcePdfPath))
                 {
                     // Kalau hanya 1 copy, tetap tambah watermark "COPY 1 of 1"
-                    string multiCopyPath = sourcePdfPath.Replace(".pdf", $"_x{printCopy}.pdf");
-                    string multiCopyRelative = pengesahanModifiedfileNames
-                        .Replace(".pdf", $"_x{printCopy}.pdf");
+                    string multiCopyRelative = Services.PreviewFileService.NewWorkFile(printBaseName, "print");
+                    string multiCopyPath = DMS.Services.UploadPath.Root + multiCopyRelative;
 
                     // Setup font resolver kalau belum
                     if (PdfSharp.Fonts.GlobalFontSettings.FontResolver is not CustomFontResolver)
@@ -5067,11 +5226,11 @@ namespace DMS.Controllers
                     }
 
                     finalRelativePath = multiCopyRelative;
+                    Services.PreviewFileService.TryDelete(sourcePdfPath);   // the single-copy step, not served
                 }
 
-                // Cache-buster - lihat komentar di ViewAttachment untuk alasannya (nama file
-                // hasil selalu sama meski isinya di-regenerate tiap request).
-                return Json(new { status = true, data = finalRelativePath + "?v=" + DateTime.UtcNow.Ticks });
+                // a new file name per request, so the browser never serves an older copy from its cache
+                return Json(new { status = true, data = finalRelativePath });
             }
             catch (Exception ex)
             {
@@ -5113,16 +5272,9 @@ namespace DMS.Controllers
                 string cachedPdf = DMS.Services.UploadPath.Root + "/Upload/ATTACHMENT/DOCUMENT_TEMP/TEMP_"
                     + fileName.Replace("." + ext, ".pdf");
 
-                if (System.IO.File.Exists(cachedPdf))
-                {
-                    System.IO.File.Delete(cachedPdf);
-                    Console.WriteLine($"[INFO] Cache deleted: {cachedPdf}");
-                }
-
-                // Hapus cache watermark
-                string cachedWm = cachedPdf.Replace(".pdf", "_wm.pdf");
-                if (System.IO.File.Exists(cachedWm))
-                    System.IO.File.Delete(cachedWm);
+                // under the cache's lock: waits for a build in progress, retries while a view copies it.
+                // The stamped copies are per request now (PreviewFileService); the hourly cleanup removes them.
+                Services.PreviewFileService.DeleteCache(cachedPdf);
             }
             catch (Exception ex)
             {

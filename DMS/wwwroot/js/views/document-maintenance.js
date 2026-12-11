@@ -157,10 +157,7 @@ $(document).ready(function () {
             }
         },
         onSelectionChanged: function (e) {
-            if (e.selectedRowKeys.length > 1) {
-                e.component.selectRows(e.currentSelectedRowKeys, false);
-                return;
-            }
+            if (dmsKeepOneSelected(e)) return;
             updateActionButtons();
         },
         columns: [
@@ -307,13 +304,17 @@ $(document).ready(function () {
                         .html('<i class="fa ' + icon + '"></i> ' + value);
 
                     // Ikon panah kecil menandakan pill ini bisa diklik untuk buka
-                    // side panel (request Hendra 2026-08-15).
-                    $("<i>").addClass("fa fa-chevron-circle-right").css({ fontSize: "10px", opacity: .6 }).appendTo($regPill);
+                    // side panel (request Hendra 2026-08-15). Rejected: the reason, who and
+                    // the QMS markup instead (2026-12-10), the same card as Document Registration.
+                    var rejected = key == "REJECTED";
+                    $("<i>").addClass(rejected ? "fa fa-commenting-o" : "fa fa-chevron-circle-right").css({ fontSize: rejected ? "11px" : "10px", opacity: .7, marginLeft: rejected ? "3px" : 0 }).appendTo($regPill);
 
                     $regPill
+                        .attr("title", rejected ? "Why QMS rejected the registration" : null)
                         .on("click", function (e) {
                             e.stopPropagation();
-                            dmOpenRegistrationStatus(row);
+                            if (rejected) dmShowRegistrationRejection(row, $regPill);
+                            else dmOpenRegistrationStatus(row);
                         })
                         .appendTo(container);
                 }
@@ -1134,6 +1135,29 @@ function dmOpenRegistrationStatus(row) {
     renderRspStages(value);
 }
 
+// The registration of this revision was rejected by QMS (2026-12-10): reason, who, when and the
+// markup on the document (wwwroot/js/rejection-card.js, loaded with the history popup).
+function dmShowRegistrationRejection(row, $anchor) {
+    dmsRejectionCard({
+        anchor: $anchor,
+        code: row.DOCUMENT_CODE + (row.REVISION != null ? " · Rev. " + row.REVISION : ""),
+        next: "Fix the document, then submit it again as a revision. The revision number stays the same.",
+        load: function (done) {
+            $.ajax({ type: "POST", url: documentMaintenanceConfig.urls.p4dRegistrationInfo, data: { documentTransactionId: row.DOCUMENT_TRANSACTION_ID } })
+                .done(function (info) {
+                    if (!info || !info.status) { done({ reason: (info && info.message) || "-" }); return; }
+                    row._p4dCtrlId = info.ctrlId;
+                    done({ reason: info.rejectReason, by: info.rejectedBy, at: info.rejectedAt, markupCount: info.markupCount });
+                })
+                .fail(function () { done({}); });
+        },
+        onViewMarkup: row.FILE_PATH ? function () {
+            dmsViewDocument(documentMaintenanceConfig.urls.viewAttachment + "&markup=" + encodeURIComponent(row._p4dCtrlId),
+                row.FILE_PATH, row.DOCUMENT_TRANSACTION_ID, "1", row);
+        } : null
+    });
+}
+
 function renderRspStages(value) {
     var $wrap = $("#rspStages").empty();
 
@@ -1215,6 +1239,7 @@ var gDocumentClassified = null;
 var gDocumentCreatedDate = null;
 var gApprovalMode = null;
 var gDocumentLevel = null;
+var gDocumentRevision = null;
 
 // Level 4 (Checksheet / Form): approval without signatures; the server applies the same rule.
 function isUnsignedLevel(level) {
@@ -1404,6 +1429,7 @@ function onApprovalPrepare() {
     gDocumentCreatedDate = row.CREATED_DT;
     gApprovalId = row.APPROVAL_ID;
     gDocumentLevel = row.LEVEL_CODE;
+    gDocumentRevision = row.REVISION;
 
     getApprovalHeader();
     getApprovalDetail();
@@ -1718,6 +1744,8 @@ function onAcknowledgeRelatedDivisionPrepare(divisionCode) {
     }
     openSignaturePad({
         title: "Sign to acknowledge",
+        document: { code: gDocumentNo, revision: gDocumentRevision, name: gDocumentName },
+        role: "Acknowledged · Division " + divisionCode,
         subtitle: "Acknowledge this document on behalf of division " + divisionCode + ".",
         confirmText: "Sign & Acknowledge",
         onSigned: function (sig) { onAcknowledgeRelatedDivision(divisionCode, sig); }
@@ -1863,63 +1891,82 @@ function initDownloadTemplateDropdown() {
     $('#btn_templateCenter').css('display', 'inline-block');
 }
 
+// Template Center (2026-11-27): loaded fresh each time it opens (a template uploaded meanwhile
+// shows at once), every active category grouped by management system, and the categories
+// without a template shown as such instead of left out.
 function openTemplateCenter() {
     $('#tplSearchInput').val('');
+    $('#tplTableBody').empty();
+    $('#tplEmptyState').hide();
+    $('#tplLoading').show();
+    $('#tplCount').text('');
     $('#modalTemplateCenter').modal('show');
-
-    if (gTemplateListCache) {
-        renderTemplateList(gTemplateListCache);
-        return;
-    }
 
     $.ajax({
         url: documentMaintenanceConfig.urls.getTemplateList,
         type: 'GET',
+        cache: false,
         success: function (result) {
+            $('#tplLoading').hide();
             if (result.status) {
-                gTemplateListCache = result.data;
+                gTemplateListCache = result.data || [];
+                var available = gTemplateListCache.filter(function (r) { return r.hasFile; }).length;
+                $('#tplCount').text(available + ' of ' + gTemplateListCache.length + ' templates available');
                 renderTemplateList(gTemplateListCache);
+            } else {
+                showErrorMesgGrowl(result.message);
             }
-        }
+        },
+        error: function () { $('#tplLoading').hide(); }
     });
+}
+
+function tplLabel(row) {
+    return row.system && row.system !== 'QMS' ? row.system + ' · ' + row.code : row.code;
 }
 
 function renderTemplateList(data) {
     var $tbody = $('#tplTableBody');
     $tbody.empty();
 
-    if (!data || data.length === 0) {
-        $('#tplEmptyState').show();
-        return;
-    }
-
     var keyword = ($('#tplSearchInput').val() || '').toLowerCase();
-    var filtered = data.filter(function (row) {
-        return row.code.toLowerCase().indexOf(keyword) !== -1 || (row.name || '').toLowerCase().indexOf(keyword) !== -1;
+    var filtered = (data || []).filter(function (row) {
+        return !keyword
+            || tplLabel(row).toLowerCase().indexOf(keyword) !== -1
+            || (row.name || '').toLowerCase().indexOf(keyword) !== -1;
     });
 
-    if (filtered.length === 0) {
-        $('#tplEmptyState').show();
-        return;
-    }
-    $('#tplEmptyState').hide();
+    $('#tplEmptyState').toggle(filtered.length === 0);
+    if (filtered.length === 0) return;
 
-    filtered.forEach(function (row) {
-        var $tr = $('<tr></tr>');
-        $tr.append($('<td></td>').append(
-            $('<span class="tpl-doc-code"></span>')
-                .append('<i class="fa fa-file-excel-o"></i>')
-                .append($('<span></span>').text(row.code))
-        ));
-        $tr.append($('<td></td>').text(row.name));
-        $tr.append($('<td class="tpl-format"></td>').text(row.format));
-        $tr.append($('<td class="tpl-size"></td>').text(row.sizeKb + ' KB'));
+    var systems = [];
+    filtered.forEach(function (r) { if (systems.indexOf(r.system) === -1) systems.push(r.system); });
 
-        var $btn = $('<button type="button" class="tpl-btn-download"><i class="fa fa-download"></i> Download</button>');
-        $btn.on('click', function () { onDownloadTemplate(row.code); });
-        $tr.append($('<td></td>').append($btn));
-
-        $tbody.append($tr);
+    systems.forEach(function (system) {
+        var rows = filtered.filter(function (r) { return r.system === system; });
+        if (systems.length > 1 || system !== 'QMS') {
+            $tbody.append($('<tr class="tpl-group"></tr>').append(
+                $('<td colspan="5"></td>').text(system + ' · ' + rows.filter(function (r) { return r.hasFile; }).length + ' of ' + rows.length)));
+        }
+        rows.forEach(function (row) {
+            var $tr = $('<tr></tr>').toggleClass('tpl-missing', !row.hasFile);
+            $tr.append($('<td></td>').append(
+                $('<span class="tpl-doc-code"></span>')
+                    .append(row.hasFile ? '<i class="fa fa-file-excel-o"></i>' : '<i class="fa fa-file-o"></i>')
+                    .append($('<span></span>').text(tplLabel(row)))
+            ));
+            $tr.append($('<td></td>').text(row.name));
+            if (row.hasFile) {
+                $tr.append($('<td class="tpl-format"></td>').text(row.format));
+                $tr.append($('<td class="tpl-size"></td>').text(row.sizeKb + ' KB'));
+                var $btn = $('<button type="button" class="tpl-btn-download"><i class="fa fa-download"></i> Download</button>');
+                $btn.on('click', function () { onDownloadTemplate(row.key); });
+                $tr.append($('<td></td>').append($btn));
+            } else {
+                $tr.append($('<td colspan="3" class="tpl-none"></td>').text('No template yet. Contact Document Control.'));
+            }
+            $tbody.append($tr);
+        });
     });
 }
 
@@ -2281,11 +2328,15 @@ function loadDocumentReferences(documentCode) {
 
 // Cek isi file sebelum disimpan: identik dengan revisi sebelumnya, memuat nomor
 // dokumen lain, atau tidak memuat judul. Hanya peringatan, Save tetap bisa.
+// 2026-11-27: plus cells too narrow for their value (##### on the approval sheet), shown as
+// one card per field with the label from the file, how to fix it, a preview and the template.
 var gFileCheckSeq = 0;
+var gFileCheckTemplateKey = null;
 $(document).on('change', '#addEditDocumentUpload', function () {
     var $box = $('#addEditFileCheck').hide().empty();
     var files = this.files;
-    if (gScreenMode !== "ADD" || !files || files.length === 0) return;
+    // EDIT too (2026-11-27): a re-uploaded file is checked for cells too narrow (#####)
+    if ((gScreenMode !== "ADD" && gScreenMode !== "EDIT") || !files || files.length === 0) return;
     var ext = (files[0].name.split('.').pop() || "").toLowerCase();
     if (ext !== "xls" && ext !== "xlsx") return;
 
@@ -2293,6 +2344,7 @@ $(document).on('change', '#addEditDocumentUpload', function () {
     data.append("file", files[0]);
     data.append("revisedDocumentCode", $('#addEditDocumentType').val() == "02" ? ($('#addEditDocumentNo').val() || "") : "");
     data.append("title", $('#addEditDocumentName').val() || "");
+    data.append("documentId", (($('#addEditDocumentCode').val() || "").split('|')[0]) || "");
     $box.html('<div class="note"><i class="fa fa-spinner fa-spin"></i> Checking file content...</div>').show();
 
     var seq = ++gFileCheckSeq;
@@ -2303,16 +2355,135 @@ $(document).on('change', '#addEditDocumentUpload', function () {
         success: function (r) {
             if (seq !== gFileCheckSeq) return;
             $box.empty();
-            if (r.status !== true) { $box.hide(); return; }
+            if (r.status !== true) { $box.hide().empty(); return; }
+            gFileCheckTemplateKey = r.templateKey || null;
+            if (r.autoMark) $box.append(fcAutoMarkCard(r.autoMark));
+            var issues = r.widthIssues || [];
+            issues.forEach(function (x) { $box.append(fcWidthCard(x)); });
+            if (issues.length) {
+                $box.append('<p class="fc-foot">You can still save; the approval sheet just looks like the preview until the file is fixed.</p>');
+            }
             (r.warnings || []).forEach(function (w) { $box.append('<div class="warn"><i class="fa fa-exclamation-triangle"></i><span>' + insightEsc(w) + '</span></div>'); });
             (r.notes || []).forEach(function (n) { $box.append('<div class="note"><i class="fa fa-info-circle"></i><span>' + insightEsc(n) + '</span></div>'); });
-            if ((r.warnings || []).length === 0 && (r.notes || []).length === 0) {
+            if (!r.autoMark && issues.length === 0 && (r.warnings || []).length === 0 && (r.notes || []).length === 0) {
                 $box.append('<div class="ok"><i class="fa fa-check-circle"></i><span>File content checked - no issues found.</span></div>');
             }
             $box.show();
         },
-        error: function () { if (seq === gFileCheckSeq) $box.hide(); }
+        error: function () { if (seq === gFileCheckSeq) $box.hide().empty(); }
     });
+});
+
+// An old Excel file without DCS_ markers (2026-12-10): Save adds them from the category
+// template when every label is found (green card), otherwise Save refuses it (red card).
+function fcAutoMarkCard(a) {
+    function sheetList(sheets) {
+        sheets = sheets || [];
+        if (!sheets.length) return '';
+        return ' <span class="fc-sheets">' + (sheets.length > 1 ? 'Sheets' : 'Sheet') + ': '
+            + insightEsc(sheets.slice(0, 3).join(', ') + (sheets.length > 3 ? ' (+' + (sheets.length - 3) + ')' : '')) + '</span>';
+    }
+    var template = insightEsc(a.template || 'category');
+    var $card;
+
+    if (a.ok) {
+        var found = a.found || [];
+        $card = $('<section class="fc-card fc-ok"></section>');
+        $card.append('<p class="fc-title"><i class="fa fa-magic"></i><span><b>DCS markers will be added automatically</b></span></p>');
+        $card.append('<p class="fc-sub">This file has no DCS_ markers. When you save, DCS adds them from the <b>' + template
+            + '</b> template, so the document data and signatures print in the right place. The file content is not changed.'
+            + (a.moved ? ' Some labels sit in a different row or column than in the template; the markers follow them.' : '') + '</p>');
+        var items = found.map(function (x) {
+            // label comes quoted from the server ("No. Dokumen" / next to "PROSEDUR")
+            return '<li><b>' + insightEsc(x.field) + '</b>: ' + insightEsc(x.label) + sheetList(x.sheets) + '</li>';
+        }).join('');
+        $card.append('<details class="fc-fix"><summary>What was found (' + found.length + ')</summary><ul>' + items + '</ul></details>');
+        $card.append('<p class="fc-actions"><button type="button" class="fc-btn fc-preview"><i class="fa fa-eye"></i> Preview approval sheet</button></p>');
+        return $card;
+    }
+
+    $card = $('<section class="fc-card fc-bad"></section>');
+    $card.append('<p class="fc-title"><i class="fa fa-times-circle"></i><span><b>This file cannot be saved yet</b></span></p>');
+    if (!a.attempted) {
+        $card.append('<p class="fc-sub">It has no DCS_ markers, and this category has no template to take them from. Ask Document Control to upload the category template.</p>');
+        return $card;
+    }
+    var missing = (a.missing || []).map(function (x) {
+        return '<li>' + insightEsc(x.label) + sheetList(x.sheets) + '</li>';
+    }).join('');
+    $card.append('<p class="fc-sub">It has no DCS_ markers, and DCS could not find these parts of the <b>' + template + '</b> template in it:</p>');
+    $card.append('<ul class="fc-missing">' + missing + '</ul>');
+    $card.append('<details class="fc-fix"><summary>How to fix</summary><ul>'
+        + '<li>Make the labels and signature boxes in the file the same as in the template, or</li>'
+        + '<li>download the latest template, copy the content of your document into it, and select it here again.</li></ul></details>');
+    if (gFileCheckTemplateKey) {
+        $card.append('<p class="fc-actions"><button type="button" class="fc-btn fc-template"><i class="fa fa-download"></i> Latest template</button></p>');
+    }
+    return $card;
+}
+
+function fcWidthCard(x) {
+    var sheets = x.sheets || [];
+    var sheetText = sheets.slice(0, 3).join(', ') + (sheets.length > 3 ? ' (+' + (sheets.length - 3) + ')' : '');
+    var isDate = /DATE/i.test(x.field || '');
+    // dates are always printed dd-mm-yyyy and shrunk to fit (2026-11-27): a date card means
+    // the cell is so narrow the date would be tiny
+    var fix = isDate
+        ? '<li>Make the column wider. Dates are always printed as dd-mm-yyyy (e.g. 27-11-2026).</li>'
+        : '<li>Make the column wider, or</li><li>use a smaller font in that cell.</li>';
+    if (sheets.length > 1) fix += '<li>Do it on every sheet listed: ' + insightEsc(sheets.join(', ')) + '.</li>';
+    fix += '<li>Save the file in Excel and select it here again.</li>';
+
+    var $card = $('<section class="fc-card"></section>');
+    $card.append('<p class="fc-title"><i class="fa fa-exclamation-triangle"></i><span><b>' + insightEsc(x.label) + '</b> '
+        + (isDate ? 'will print very small' : x.isNumber ? 'will print as #####' : 'will be cut off') + '</span></p>');
+    $card.append($('<p class="fc-sub"></p>').attr('title', x.detail || '')
+        .html('&ldquo;' + insightEsc(x.sample) + '&rdquo; ' + (isDate ? 'only fits its cell in a tiny font.' : 'is too wide for its cell.') + ' <span class="fc-sheets">'
+            + (sheets.length > 1 ? 'Sheets' : 'Sheet') + ': ' + insightEsc(sheetText) + '</span>'));
+    $card.append('<details class="fc-fix"><summary>How to fix</summary><ul>' + fix + '</ul></details>');
+
+    var $actions = $('<p class="fc-actions"></p>');
+    $actions.append('<button type="button" class="fc-btn fc-preview"><i class="fa fa-eye"></i> Preview approval sheet</button>');
+    if (gFileCheckTemplateKey) {
+        $actions.append('<button type="button" class="fc-btn fc-template"><i class="fa fa-download"></i> Latest template</button>');
+    }
+    $card.append($actions);
+    return $card;
+}
+
+// the approval sheet printed from the file just selected (sample data), in a new tab
+$(document).on('click', '#addEditFileCheck .fc-preview', function () {
+    var input = $('#addEditDocumentUpload')[0];
+    if (!input || !input.files || !input.files.length) return;
+    var previewWindow = window.open("", "_blank"); // opened first so the popup blocker lets it through
+    var $btn = $(this).prop('disabled', true);
+    var data = new FormData();
+    data.append("file0", input.files[0]);
+    // a file without markers is previewed with the ones Save adds from the category template
+    data.append("documentId", (($('#addEditDocumentCode').val() || "").split('|')[0]) || "");
+
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", documentMaintenanceConfig.urls.documentMasterPreviewTemplate);
+    xhr.responseType = "blob";
+    xhr.onload = function () {
+        $btn.prop('disabled', false);
+        if (xhr.status === 200) {
+            previewWindow.location.href = URL.createObjectURL(xhr.response);
+        } else {
+            previewWindow.close();
+            xhr.response.text().then(function (msg) { showErrorMesgGrowl(msg || "Failed to generate preview."); });
+        }
+    };
+    xhr.onerror = function () {
+        $btn.prop('disabled', false);
+        previewWindow.close();
+        showErrorMesgGrowl("Failed to generate preview.");
+    };
+    xhr.send(data);
+});
+
+$(document).on('click', '#addEditFileCheck .fc-template', function () {
+    if (gFileCheckTemplateKey) onDownloadTemplate(gFileCheckTemplateKey);
 });
 
 // ---------- Pratinjau approval chain (2026-11-06) ----------
@@ -2380,15 +2551,11 @@ function renderApprovalPreview(steps) {
 
     var approvers = steps.filter(function (s) { return s.STATUS != "SKIP" && s.STATUS != "SAME"; }).length;
     $title.append('<span class="adf-ap-count">' + approvers + ' step' + (approvers != 1 ? 's' : '') + '</span>')
-        .append(first.IS_CATEGORY_WORKFLOW
-            ? '<span class="adf-ap-tag cat">Category workflow</span>'
-            : '<span class="adf-ap-tag">Default workflow</span>');
+        .append('<span class="adf-ap-kind">' + (first.IS_CATEGORY_WORKFLOW ? 'Category workflow' : 'Default workflow') + '</span>');
     $box.append($title);
 
     var $flow = $('<div class="adf-ap-flow"></div>');
     var missing = [], skipped = [];
-    var lastActive = -1;
-    steps.forEach(function (s, i) { if (s.STATUS != "SKIP" && s.STATUS != "SAME" && s.STATUS != "MISSING") lastActive = i; });
 
     steps.forEach(function (s, i) {
         var state = s.STATUS == "AUTO" ? "done" : s.STATUS == "MISSING" ? "missing"
@@ -2396,18 +2563,20 @@ function renderApprovalPreview(steps) {
         var mark = state == "done" ? '<i class="fa fa-check"></i>' : state == "missing" ? '!' : String(i + 1);
         var name = s.APPROVER ? esc(s.APPROVER_NAME || s.APPROVER)
             : s.STATUS == "MISSING" ? 'Not found' : s.STATUS == "SAME" ? 'Same person' : 'Skipped';
-        var badges = '';
-        if (state == "done") badges += '<span class="adf-ap-badge done">Creator</span>';
-        if (s.IS_MANDATORY && state != "done") badges += '<span class="adf-ap-badge req">Required</span>';
-        if (i == lastActive && state == "next") badges += '<span class="adf-ap-badge final">Final</span>';
+        // One role line (2026-11-27): the step label, plus the position only when the label does
+        // not already say it ("Section Head" / "Section Head" was shown twice).
+        var label = s.LABEL || s.POSITION_NAME || "";
+        var role = label;
+        if (s.POSITION_NAME && label.toLowerCase().indexOf(String(s.POSITION_NAME).toLowerCase()) < 0) role += " · " + s.POSITION_NAME;
+        if (state == "done") role = "Creator · " + role;
+        // most steps are required, so only the exception is marked
+        var optional = !s.IS_MANDATORY && state == "next" ? ' <span class="adf-ap-opt">Optional</span>' : '';
 
         $flow.append(
             '<div class="adf-ap-node ' + state + '">' +
                 '<div class="adf-ap-dot">' + mark + '</div>' +
-                '<div class="adf-ap-role">' + esc(s.LABEL || s.POSITION_NAME) + '</div>' +
-                '<div class="adf-ap-name">' + name + '</div>' +
-                '<div class="adf-ap-pos">' + esc(s.POSITION_NAME) + '</div>' +
-                (badges ? '<div class="adf-ap-badges">' + badges + '</div>' : '') +
+                '<div class="adf-ap-name" title="' + name + '">' + name + '</div>' +
+                '<div class="adf-ap-role" title="' + esc(role) + '">' + esc(role) + optional + '</div>' +
             '</div>');
         if (s.STATUS == "MISSING") missing.push(s.POSITION_NAME);
         if (s.STATUS == "SKIP") skipped.push(s.POSITION_NAME);
@@ -2421,6 +2590,18 @@ function renderApprovalPreview(steps) {
         $box.append('<div class="adf-ap-note"><i class="fa fa-info-circle"></i> Skipped: ' + esc(skipped.join(", ")) + ' (no one holds this position).</div>');
     }
     $box.show();
+}
+
+// The text around the manual running number (P9, 2026-11-26). The server returns the counter key:
+// "HMMI/PRO/K3L" (number after a '/', 3 digits) or "HMMI/PDM/{#4}/2026" (the number where {#n} is,
+// n digits).
+function dmShowManualNoParts(key) {
+    var $pre = $('#addEditManualNoPrefix'), $suf = $('#addEditManualNoSuffix'), $no = $('#addEditManualSeqNo');
+    var m = key ? /^(.*)\{#(\d)\}(.*)$/.exec(key) : null;
+    var digits = m ? parseInt(m[2], 10) : 3;
+    $pre.text(!key ? '-' : (m ? m[1] : key + '/'));
+    $suf.text(m ? m[3] : '').toggleClass('hide', !(m && m[3]));
+    $no.attr({ maxlength: Math.max(digits, 3) + 2, placeholder: new Array(digits + 1).join('X') });
 }
 
 function refreshManualNoPrefix() {
@@ -2453,11 +2634,11 @@ function refreshManualNoPrefix() {
         },
         success: function (result) {
             if (requestSeq !== gManualNoPrefixRequestSeq) return;
-            $('#addEditManualNoPrefix').text(result.status == true ? (result.prefix + '/') : '-');
+            dmShowManualNoParts(result.status == true ? result.prefix : null);
         },
         error: function () {
             if (requestSeq !== gManualNoPrefixRequestSeq) return;
-            $('#addEditManualNoPrefix').text('-');
+            dmShowManualNoParts(null);
         }
     });
 }
@@ -2762,7 +2943,8 @@ function onChangeDocumentCode() {
         $('#addEditDocumentName').prop('disabled', false);
         $('#addEditDate').prop('disabled', false);
         $('#addEditDocumentUpload').prop('disabled', false);
-        $('#addEditSection').prop('disabled', true);
+        // Section stays open at every level (Hendra 2026-11-26): it defaults to the user's section but may differ
+        $('#addEditSection').prop('disabled', !$('#addEditDepartment').val());
 
         $('#addEditProcessCode').prop('disabled', true);
         $('#addEditProcessCode').val("").trigger("change");
@@ -2786,7 +2968,8 @@ function onChangeDocumentCode() {
         $('#addEditDocumentName').prop('disabled', false);
         $('#addEditDate').prop('disabled', false);
         $('#addEditDocumentUpload').prop('disabled', false);
-        $('#addEditSection').prop('disabled', true);
+        // Section stays open at every level (Hendra 2026-11-26): it defaults to the user's section but may differ
+        $('#addEditSection').prop('disabled', !$('#addEditDepartment').val());
 
         $('#mandatoryMarkProcessCode').show();
         $('#mandatoryMarkSection').hide();
@@ -2823,7 +3006,8 @@ function onChangeDocumentCode() {
 function setPositionState(documentLevel) {
     if (documentLevel == 1 || documentLevel == 2)
     {
-        $('#addEditSection').prop('disabled', true);
+        // not locked at Level 1-2 any more (Hendra 2026-11-26): default = the user's section, may be changed
+        $('#addEditSection').prop('disabled', !$('#addEditDepartment').val());
 
         if ((documentLevel == 1 || documentLevel == 2) && (SESSION_SECTION_ID == null || SESSION_SECTION_ID == "" || SESSION_SECTION_ID == 0)) {
             $('#addEditSection').val("").trigger("change");
@@ -2874,7 +3058,8 @@ function setDepartment(val) {
 function setSection(val) {
     var departmentId = val;
 
-    if (departmentId == null || departmentId == "" || (documentLevel != "3" && documentLevel != "4")) {
+    // any level (2026-11-26): only a department is needed to choose its section
+    if (departmentId == null || departmentId == "") {
         $('#addEditSection').prop('disabled', true);
     } else {
         $('#addEditSection').prop('disabled', false);
@@ -2999,7 +3184,7 @@ function validateAddForm() {
     req('#addEditDocumentCode');
     // the process code is asked only where the system's pattern for this level uses it (QMS Level 2),
     // whatever the mark shows (the revision data and the system arrive in two requests, in either order)
-    var usesProcess = dmNumberPattern($('#addEditDocumentLevel').val()) === "COMPANY_PROCESS";
+    var usesProcess = dmFormatUses($('#addEditDocumentLevel').val(), "PROCESS");
     if (markVisible('#mandatoryMarkProcessCode') && usesProcess) req('#addEditProcessCode');
     req('#addEditClassified');
     req('#addEditDocumentName');
@@ -3086,6 +3271,9 @@ function confirmAddEditData() {
         && !isUnsignedLevel($("#addEditDocumentLevel").val())) {
         openSignaturePad({
             title: "Sign as document creator",
+            // not numbered yet: the title only
+            document: { name: $("#addEditDocumentName").val() },
+            role: "Prepared by",
             subtitle: "Your signature will appear in the creator box of the approval sheet.",
             confirmText: "Sign & Save",
             onSigned: function (sig) { gCreatorSignature = sig; addEditData(); }
@@ -3820,6 +4008,16 @@ function onclickDistribution(documentTransactionId) {
     $("#modalDistribution").modal();
 }
 
+// "Step 2 of 3 · Checked" for the signature dialog - numbered like the approval stepper
+// (Step = WORKFLOW_SEQ), out of the last step of the flow.
+function dmApprovalStepRole(seq) {
+    if (!approvalDetailData || !approvalDetailData.length) return "Approver";
+    var last = Math.max.apply(null, approvalDetailData.map(function (r) { return Number(r["WORKFLOW_SEQ"]) || 0; }));
+    var row = approvalDetailData.filter(function (r) { return String(r["WORKFLOW_SEQ"]) === String(seq); })[0];
+    var label = row && row["LABEL"] ? " · " + row["LABEL"] : "";
+    return row ? "Step " + row["WORKFLOW_SEQ"] + " of " + last + label : "Approver" + label;
+}
+
 // Approve wajib tanda tangan elektronik (Draw/Type, 2026-11-06) - dialognya
 // sekaligus jadi konfirmasi; Reject tetap pakai konfirmasi biasa.
 function onApproveRejectPrepare() {
@@ -3830,6 +4028,8 @@ function onApproveRejectPrepare() {
     if (gApprovalMode == "approve") {
         openSignaturePad({
             title: "Sign to approve",
+            document: { code: gDocumentNo, revision: gDocumentRevision, name: gDocumentName },
+            role: dmApprovalStepRole(approvalSeq),
             subtitle: "Your signature will appear on the approval sheet of this document.",
             confirmText: "Sign & Approve",
             onSigned: function (sig) { onApproveReject(sig); }
@@ -3918,113 +4118,7 @@ function downloadPengesahan() {
     window.location.href = link;
 }
 
-function onclickLog(documentId) {
-    countTotalLog(documentId);
-    openLogModal(documentId)
-}
-
-function countTotalLog(documentId) {
-    popUpProgressShow();
-    $.ajax({
-        type: "POST",
-        url: documentMaintenanceConfig.urls.countTotalLog,
-        data: {
-            DOCUMENT_TRANSACTION_ID : documentId
-        },
-        success: function (result) {
-            if (result.status == true) {
-                popUpProgressHide();
-                $('#logTotalView').html(result.totalView);
-                $('#logTotalDownload').html(result.totalDownload);
-                $('#logTotalPrint').html(result.totalPrint);
-                $('#logTotalPublished').html(result.totalPublished);
-            } else {
-                popUpProgressHide();
-                showErrorMesgGrowl(result.message);
-            }
-        },
-        error: function (result) {
-            popUpProgressHide();
-            showErrorMesgGrowl(result);
-        }
-    });
-}
-
-function openLogModal(documentId) {
-    $('#modalDocumentLog-title').html("Document Log");
-
-    $("#datagridDocumentLog").dataTable().fnDestroy();
-    $('#datagridDocumentLog').DataTable({
-        "ordering": false,
-        "oLanguage": { "sEmptyTable": "Data not found." },
-        "dom": "<t><r><'row mt-10'<'col-lg-2'i><'col-lg-1'><'col-lg-5'l><'col-lg-4'p>>",
-        "processing": true,
-        "serverSide": true,
-        "ajax": {
-            "url": documentMaintenanceConfig.urls.searchDocumentLog,
-            "type": "POST",
-            "datatype": "json",
-            "data": function (d) {
-                d.DOCUMENT_TRANSACTION_ID = documentId
-            },
-        },
-        "columnDefs": [
-            {
-                "targets": [0],
-                "className": "text-center",
-            },
-            {
-                "targets": [1],
-                "className": "text-center",
-            },
-            {
-                "targets": [2],
-                "className": "text-left",
-            },
-            {
-                "targets": [3],
-                "className": "text-right",
-            }
-        ],
-        "columns": [
-            {
-                render: function (data, type, row, meta) {
-                    return meta.row + meta.settings._iDisplayStart + 1;
-                }
-            },
-            { "data": "LOG_TYPE_VAL", "name": "LOG_TYPE_VAL" },
-            { "data": "CREATED_BY", "name": "CREATED_BY" },
-            {
-                render: function (data, type, row) {
-                    if (row["CREATED_DT"] != null) {
-                        return moment(row["CREATED_DT"]).format("DD-MM-YYYY HH:mm:ss");
-                    } else {
-                        return "";
-                    }
-                }
-            },
-        ],
-        "fnDrawCallback": function (oSettings) {
-            $('#datagridDocumentLog tbody > tr').removeClass('selected');
-            $('.grid-checkbox').not(this).prop('checked', false);
-
-            $("th").removeClass('sorting_asc');
-        }
-    });
-
-    $("#datagridDocumentLog").on("click", "tbody tr", function (e) {
-        if (event.target.type !== 'checkbox') {
-            $(':checkbox', this).trigger('click');
-        }
-    });
-
-    $("#datagridDocumentLog").on('change', "input[type='checkbox']", function (e) {
-        $('#datagridDocumentLog tbody > tr').removeClass('selected');
-        $('.grid-checkbox').not(this).prop('checked', false);
-    });
-
-    $("#modalDocumentLog").modal();
-}
+// Document Log: onclickLog() lives in document-log-popup.js (Views/Shared/_DocumentLogPopup.cshtml).
 
 // ---------- Revision with a new document number (Organization Change tahap 3, 2026-11-19) ----------
 // QMS: after a reorganisation the number may stay; it may change at a revision, with the old
@@ -4169,8 +4263,9 @@ function loadMgmtSystemOptions() {
     });
 }
 
-// selected = a code to show (a revision's system); null = the default for a new document
-function fillMgmtSystemSelect(selected) {
+// selected = a code to show (a revision's system); null = the default for a new document.
+// keepCode = the system the user already picked, kept when it is still in the list.
+function fillMgmtSystemSelect(selected, keepCode) {
     var $sel = $('#addEditMgmtSystem');
     if (!$sel.length) return;
     var list = gMgmtSystems.slice();
@@ -4180,7 +4275,8 @@ function fillMgmtSystemSelect(selected) {
     $('<option>').val('').appendTo($sel);
     list.forEach(function (s) { $('<option>').val(s.Code).text(s.Code).attr('title', s.Name).appendTo($sel); });
     // a revision shows its own system; a user with one system gets it; otherwise the user chooses
-    var value = selected ? selected.Code : (list.length === 1 ? list[0].Code : '');
+    var kept = keepCode && list.some(function (s) { return s.Code === keepCode; }) ? keepCode : '';
+    var value = selected ? selected.Code : (list.length === 1 ? list[0].Code : kept);
     $sel.val(value);
     // a revision keeps its system; a single choice needs no picking
     $sel.prop('disabled', !!selected || list.length <= 1);
@@ -4204,30 +4300,41 @@ function dmInitMgmtSystemSelect2() {
     });
 }
 
-// The number pattern of a level in the chosen system (P2, 2026-11-20): COMPANY_YEAR,
-// COMPANY_PROCESS, COMPANY_SYSTEM, DEPARTMENT or PARENT. No system yet = the QMS pattern.
-var DM_QMS_PATTERNS = ["COMPANY_YEAR", "COMPANY_PROCESS", "DEPARTMENT", "DEPARTMENT"];
-function dmNumberPattern(level) {
+// The number format of a level in the chosen system (P9, 2026-11-26): its template, e.g.
+// {COMPANY}/{CATEGORY}/{PROCESS}/{SEQ:3}. The form asks the parts the template uses ({PROCESS},
+// {PARENT}) instead of testing pattern codes. No system yet = the QMS formats.
+var DM_QMS_TEMPLATES = ["{COMPANY}/{CATEGORY}/{YEAR}/{SEQ:3}", "{COMPANY}/{CATEGORY}/{PROCESS}/{SEQ:3}",
+    "{DIVISION}/{CATEGORY}-{DEPARTMENT}-{SECTION}/{SEQ:3}", "{DIVISION}/{CATEGORY}-{DEPARTMENT}-{SECTION}/{SEQ:3}"];
+function dmNumberTemplate(level) {
     var i = parseInt(level, 10) - 1;
     if (!(i >= 0 && i < 4)) return null;
     var sys = dmMgmtSystemOf($('#addEditMgmtSystem').val());
-    return (sys && sys.Patterns && sys.Patterns[i]) || DM_QMS_PATTERNS[i];
+    return (sys && sys.Templates && sys.Templates[i]) || DM_QMS_TEMPLATES[i];
+}
+// whether the format of a level holds a part, e.g. dmFormatUses(2, "PROCESS")
+function dmFormatUses(level, token) {
+    return (dmNumberTemplate(level) || "").indexOf("{" + token + "}") >= 0;
 }
 
 // a new document (not a revision, not the Edit of a draft) whose level is numbered from a parent
 function dmUsesParent() {
     return $('#addEditDocumentType').val() == "01" && gScreenMode !== 'EDIT'
-        && dmNumberPattern($('#addEditDocumentLevel').val()) === "PARENT";
+        && dmFormatUses($('#addEditDocumentLevel').val(), "PARENT");
 }
 
 function applyMgmtSystemRules() {
     var level = String($('#addEditDocumentLevel').val());
-    if (level == "2" && dmNumberPattern(level) !== "COMPANY_PROCESS") {
-        // the system code replaces the process code in the number
-        $('#mandatoryMarkProcessCode').hide();
-        if ($('#addEditDocumentType').val() == "01") {
+    // Process Code is asked where the level's format holds {PROCESS} (QMS Level 2 by default, P9: any level)
+    if ($('#addEditDocumentType').val() == "01" && gScreenMode !== 'EDIT' && /^[1-4]$/.test(level)) {
+        if (dmFormatUses(level, "PROCESS")) {
+            $('#mandatoryMarkProcessCode').show();
+            $('#addEditProcessCode').prop('disabled', false);
+        } else {
+            $('#mandatoryMarkProcessCode').hide();
             $('#addEditProcessCode').val(null).trigger('change.select2').prop('disabled', true);
         }
+    } else if (level == "2" && !dmFormatUses(level, "PROCESS")) {
+        $('#mandatoryMarkProcessCode').hide();
     }
     // a form numbered from its parent shows the parent where Process Code would be (never used at that level)
     var usesParent = dmUsesParent();
@@ -4296,8 +4403,11 @@ $(document).ready(function () {
     // the level / type handlers set Process Code first; the system rule goes after them
     $('#addEditDocumentLevel').on('change', function () { setTimeout(applyMgmtSystemRules, 0); });
     $('#addEditDocumentType').on('change', function () {
+        // Picking "New" after the system keeps the system (it was reset to "- Choose -", Hendra
+        // 2026-11-25). A system shown for a revision is the revised document's, not a choice: not kept.
+        var keep = ($(this).val() == "01" && !gMgmtRevisionSystem) ? $('#addEditMgmtSystem').val() : '';
         gMgmtRevisionSystem = null;
-        fillMgmtSystemSelect(null);
+        fillMgmtSystemSelect(null, keep);
         if ($(this).val() == "02") $('#addEditMgmtSystem').prop('disabled', true);
     });
     // a revision: show the system of the chosen document

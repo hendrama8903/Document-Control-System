@@ -1,62 +1,279 @@
-<link rel="stylesheet" href="~/css/views/shared/master-stats-panel.css" asp-append-version="true" />
-<section class="content">
-    <div class="row">
-        <div class="col-xs-12">
-            <div class="dp-layout-row stats-collapsed" id="dpLayoutRow">
-                <div class="dp-layout-main">
-                    <div class="dp-card">
-                        <div id="divSearch">
-                            @Html.Partial("_SearchCriteria")
-                        </div>
-                        <div id="divGrid">
-                            @Html.Partial("_GridView")
-                        </div>
-                    </div>
-                </div>
+@* Master Data > Document Numbering, redesigned 2026-11-25 (P8): three tabs with one job each.
+   Number Format (rarely changed, admin) / Counters (the last number per prefix) / Number Mapping (report).
+   Logic: Controllers/MSequenceController, Services/MgmtSystemService (format, mapping), NumberCounterService. *@
+<link rel="stylesheet" href="~/css/devextreme/dx.light.css" asp-append-version="true" />
+<script src="~/js/devextreme/dx.custom.js" asp-append-version="true"></script>
+<link rel="stylesheet" href="~/css/views/MSequence/Index.css" asp-append-version="true" />
 
-                <aside class="dp-stats-panel" id="dpStatsPanel">
-                    <div class="dp-stats-panel-head">
-                        <span>Sequence Summary</span>
-                        <button type="button" class="dp-stats-panel-close" id="btn_closeStatsPanel"><i class="fa fa-times"></i></button>
-                    </div>
-                    <div class="dp-stats-panel-body" id="msqStatsRow">
-                        <div class="dp-stat-card">
-                            <div class="dp-stat-card-icon blue"><i class="fa fa-sort-numeric-asc"></i></div>
-                            <div>
-                                <span>Total Sequences</span>
-                                <b id="msqStatTotal">-</b>
-                                <small>All sequences</small>
-                            </div>
-                        </div>
-                        <div class="dp-stat-card">
-                            <div class="dp-stat-card-icon purple"><i class="fa fa-list"></i></div>
-                            <div>
-                                <span>Sequence Types</span>
-                                <b id="msqStatTypes">-</b>
-                                <small>Distinct types</small>
-                            </div>
-                        </div>
-                        <div class="dp-stat-card">
-                            <div class="dp-stat-card-icon amber"><i class="fa fa-hashtag"></i></div>
-                            <div>
-                                <span>Highest Counter</span>
-                                <b id="msqStatHighest">-</b>
-                                <small>Highest number used</small>
-                            </div>
-                        </div>
-                        <div class="dp-stat-card">
-                            <div class="dp-stat-card-icon green"><i class="fa fa-calendar"></i></div>
-                            <div>
-                                <span>Last Updated</span>
-                                <b id="msqStatLastUpdated">-</b>
-                                <small>&nbsp;</small>
-                            </div>
-                        </div>
-                    </div>
-                </aside>
+<section class="content">
+    <div class="dp-card dn-card">
+        @* segmented switch, the same look as My Documents | Reference Documents (UserDashboard) *@
+        <div class="dn-tabbar">
+            <div class="dn-tabs" role="tablist">
+                <button type="button" class="dn-tab active" data-tab="format" role="tab"><i class="fa fa-sliders"></i> Number Format</button>
+                <button type="button" class="dn-tab" data-tab="library" role="tab"><i class="fa fa-code"></i> Format Library</button>
+                <button type="button" class="dn-tab" data-tab="counters" role="tab"><i class="fa fa-sort-numeric-asc"></i> Counters</button>
+                <button type="button" class="dn-tab" data-tab="mapping" role="tab"><i class="fa fa-exchange"></i> Number Mapping</button>
             </div>
+        </div>
+
+        @* ---------- Number Format ---------- *@
+        <div class="dn-pane active" id="paneFormat">
+            <div class="dn-intro">
+                The format each management system numbers a level with (formats: Format Library tab). One row per system in
+                <a href="@Url.Action("Index", "ManagementSystem")">Management System</a> - add or remove a system there.
+                A change applies to new documents only; numbers already given stay.
+            </div>
+            <div class="nc-toolbar">
+                <label class="np-inactive-toggle" id="npInactiveWrap" style="display:none;"><input type="checkbox" id="npShowInactive" /> <span id="npInactiveText">Show inactive systems</span></label>
+                <div class="nc-right">
+                    <button type="button" class="dp-icon-btn" id="npRefresh" title="Refresh"><i class="fa fa-refresh"></i></button>
+                </div>
+            </div>
+            <div class="dms-grid"><div id="npGrid"></div></div>
+        </div>
+
+        @* ---------- Format Library (P9, 2026-11-26) ---------- *@
+        <div class="dn-pane" id="paneLibrary">
+            <div class="dn-intro">
+                The number formats a system can choose per level. A format is a template of parts and separators, e.g.
+                <code>{COMPANY}/{CATEGORY}/{YEAR}/{SEQ:3}</code>. A format that has been used keeps its template, so every number
+                already given can be traced - duplicate it to make a variant. Choose a format for a system in Number Format.
+            </div>
+            <div class="nc-toolbar">
+                <div>
+                    @if ((bool)ViewData["Pattern"])
+                    {
+                        <button type="button" class="dp-btn dp-btn-primary" id="btn_fmNew"><i class="fa fa-plus"></i> New Format</button>
+                    }
+                </div>
+                <div class="nc-right">
+                    <button type="button" class="dp-icon-btn" id="fmRefresh" title="Refresh"><i class="fa fa-refresh"></i></button>
+                </div>
+            </div>
+            <div class="dms-grid"><div id="fmGrid"></div></div>
+        </div>
+
+        @* ---------- Counters ---------- *@
+        <div class="dn-pane" id="paneCounters">
+            <div class="dn-intro">
+                The last number used per prefix. A counter is made automatically by the first document of a new prefix -
+                there is nothing to add by hand. Edit raises it, Reset lowers it (never below a number a document already carries); both need a reason.
+            </div>
+            <div class="nc-toolbar">
+                <div class="nc-chips" id="ncChips"></div>
+                <div class="nc-right">
+                    <div class="nc-search"><i class="fa fa-search"></i><input type="search" id="ncSearch" placeholder="Search prefix or category…" /></div>
+                    <button type="button" class="dp-icon-btn" id="ncClear" title="Clear filters"><i class="fa fa-times-circle"></i></button>
+                    <button type="button" class="dp-icon-btn" id="ncRefresh" title="Refresh"><i class="fa fa-refresh"></i></button>
+                    <button type="button" class="dp-btn dp-btn-outline" id="ncExport"><i class="fa fa-file-excel-o"></i> Excel</button>
+                </div>
+            </div>
+            <div class="dms-grid"><div id="ncGrid"></div></div>
+        </div>
+
+        @* ---------- Number Mapping ---------- *@
+        <div class="dn-pane" id="paneMapping">
+            <div class="dn-intro">
+                Old number &rarr; new number of documents renumbered at a revision. Until the revision with the new number is approved,
+                the old number stays in force. <b>Current</b>: the number in use today when a document was renumbered again later.
+            </div>
+            <div class="np-map-filter">
+                <div>
+                    <label class="np-label" for="npMapSystem">System</label>
+                    <select id="npMapSystem" class="form-control"><option value="">All</option></select>
+                </div>
+                <div>
+                    <label class="np-label" for="npMapFrom">Changed From</label>
+                    <input type="date" id="npMapFrom" class="form-control" />
+                </div>
+                <div>
+                    <label class="np-label" for="npMapTo">To</label>
+                    <input type="date" id="npMapTo" class="form-control" />
+                </div>
+                <div class="np-map-btns">
+                    <button type="button" class="dp-btn dp-btn-primary" id="btn_npMapShow"><i class="fa fa-search"></i> Show</button>
+                    <button type="button" class="dp-btn dp-btn-outline" id="btn_npMapExcel"><i class="fa fa-file-excel-o"></i> Excel</button>
+                </div>
+            </div>
+            <div class="np-map-wrap" id="npMapBody"></div>
         </div>
     </div>
 </section>
-@Html.Partial("_PopupForm")
-@Html.Partial("_Javascript")
+
+@* Change Format *@
+<div class="modal fade" id="modalNpForm" role="dialog" aria-hidden="true" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog">
+        <div class="modal-content np-modal">
+            <div class="np-modal-head">
+                <div class="np-modal-icon"><i class="fa fa-sliders"></i></div>
+                <div>
+                    <div class="np-modal-title" id="npFormTitle">Change Format</div>
+                    <div class="np-modal-sub" id="npFormSub"></div>
+                </div>
+                <button type="button" class="np-close" data-dismiss="modal"><i class="fa fa-times"></i></button>
+            </div>
+            <div class="np-modal-body">
+                @for (int level = 1; level <= 4; level++)
+                {
+                    <div class="np-row">
+                        <span class="np-level">Level @level</span>
+                        <select class="form-control np-pattern" id="npPattern@(level)" data-level="@level"></select>
+                        <span class="np-example" id="npExample@(level)"></span>
+                    </div>
+                }
+                @* no number code: the system-code patterns cannot be chosen - say why and where to set it *@
+                <div class="np-info" id="npNoCode" style="display:none;"><i class="fa fa-info-circle"></i> <span></span>
+                    <a href="@Url.Action("Index", "ManagementSystem")">Open Management System</a></div>
+                <div class="np-warn" id="npWarn" style="display:none;"><i class="fa fa-exclamation-triangle"></i> <span></span></div>
+                <label class="np-label" for="npEffective">Effective Date <span class="text-red">*</span></label>
+                <input type="date" id="npEffective" class="form-control np-date" />
+                <div class="np-hint" id="npEffectiveHint"></div>
+                <label class="np-label" for="npReason">Reason for the change <span class="text-red">*</span></label>
+                <textarea id="npReason" class="form-control" rows="2" maxlength="500" placeholder="e.g. Numbering guideline QCD/FR-QMS-00/003 Rev. 2"></textarea>
+            </div>
+            <div class="np-modal-foot">
+                <button type="button" class="dp-btn dp-btn-outline" data-dismiss="modal"><i class="fa fa-times"></i> Cancel</button>
+                <button type="button" class="dp-btn dp-btn-primary" id="btn_npSave"><i class="fa fa-save"></i> Save</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@* New / edit a number format (P9) *@
+<div class="modal fade" id="modalFmForm" role="dialog" aria-hidden="true" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content np-modal">
+            <div class="np-modal-head">
+                <div class="np-modal-icon"><i class="fa fa-code"></i></div>
+                <div>
+                    <div class="np-modal-title" id="fmTitle">New Format</div>
+                    <div class="np-modal-sub">A template of parts and separators</div>
+                </div>
+                <button type="button" class="np-close" data-dismiss="modal"><i class="fa fa-times"></i></button>
+            </div>
+            <div class="np-modal-body">
+                <div class="np-info" id="fmLocked" style="display:none;"><i class="fa fa-lock"></i> <span></span></div>
+                <div class="fm-grid2">
+                    <div>
+                        <label class="np-label" for="fmCode">Code <span class="text-red">*</span></label>
+                        <input id="fmCode" class="form-control" maxlength="20" placeholder="e.g. YEAR_LAST" oninput="this.value=this.value.toUpperCase().replace(/[^A-Z0-9_]/g,'')" />
+                    </div>
+                    <div>
+                        <label class="np-label" for="fmName">Name <span class="text-red">*</span></label>
+                        <input id="fmName" class="form-control" maxlength="100" placeholder="e.g. Company + year at the end" />
+                    </div>
+                </div>
+                <label class="np-label" for="fmTemplate">Template <span class="text-red">*</span></label>
+                <input id="fmTemplate" class="form-control fm-template-input" maxlength="200" spellcheck="false" autocomplete="off" />
+                <div class="fm-tokens" id="fmTokens">
+                    @foreach (var t in DMS.Services.NumberFormatService.Tokens)
+                    {
+                        string token = t.Token == "SEQ" ? "{SEQ:3}" : "{" + t.Token + "}";
+                        <button type="button" class="fm-token" data-token="@token" title="@t.Meaning">@token</button>
+                    }
+                </div>
+                <div class="fm-preview">
+                    <span class="np-kind">Example</span>
+                    <span id="fmExample"></span>
+                    <span class="fm-check" id="fmCheck"></span>
+                </div>
+                <label class="np-label">Levels <span class="text-red">*</span></label>
+                <div class="fm-levels">
+                    @for (int level = 1; level <= 4; level++)
+                    {
+                        <label><input type="checkbox" class="fm-level" value="@level" /> Level @level</label>
+                    }
+                </div>
+                <div class="fm-grid2">
+                    <div>
+                        <label class="np-label" for="fmDescription">Description</label>
+                        <input id="fmDescription" class="form-control" maxlength="500" placeholder="e.g. Numbering guideline QCD/FR-QMS-00/003 Rev. 2" />
+                    </div>
+                    <div>
+                        <label class="np-label" for="fmSortNo">Order</label>
+                        <input id="fmSortNo" class="form-control" type="number" min="0" value="100" />
+                    </div>
+                </div>
+                <div class="np-hint">Rules: one running number <code>{SEQ}</code> (or <code>{SEQ:4}</code> for 4 digits), a <code>{CATEGORY}</code>,
+                    separators / - . _ between codes, <code>{PARENT}</code> for Level 4 only, and at most 25 characters with the longest codes in use.</div>
+            </div>
+            <div class="np-modal-foot">
+                <button type="button" class="dp-btn dp-btn-outline" data-dismiss="modal"><i class="fa fa-times"></i> Close</button>
+                <button type="button" class="dp-btn dp-btn-primary" id="btn_fmSave"><i class="fa fa-save"></i> Save</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@* Edit / Reset a counter *@
+<div class="modal fade" id="modalNcForm" role="dialog" aria-hidden="true" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog">
+        <div class="modal-content np-modal">
+            <div class="np-modal-head" id="ncHead">
+                <div class="np-modal-icon"><i class="fa fa-sort-numeric-asc" id="ncIcon"></i></div>
+                <div>
+                    <div class="np-modal-title" id="ncTitle">Edit Counter</div>
+                    <div class="np-modal-sub" id="ncSub"></div>
+                </div>
+                <button type="button" class="np-close" data-dismiss="modal"><i class="fa fa-times"></i></button>
+            </div>
+            <div class="np-modal-body">
+                <div class="nc-facts" id="ncFacts"></div>
+                <label class="np-label" for="ncLastNo">New Last Number <span class="text-red">*</span></label>
+                <input type="number" id="ncLastNo" class="form-control np-date" min="0" max="99999" />
+                <div class="np-hint" id="ncNext"></div>
+                <div class="np-warn" id="ncWarn" style="display:none;"><i class="fa fa-exclamation-triangle"></i> <span></span></div>
+                <label class="np-label" for="ncReason">Reason <span class="text-red">*</span></label>
+                <textarea id="ncReason" class="form-control" rows="2" maxlength="500" placeholder="e.g. Continue from the paper register (last number 014)"></textarea>
+            </div>
+            <div class="np-modal-foot">
+                <button type="button" class="dp-btn dp-btn-outline" data-dismiss="modal"><i class="fa fa-times"></i> Cancel</button>
+                <button type="button" class="dp-btn dp-btn-primary" id="btn_ncSave"><i class="fa fa-save"></i> Save</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@* History (format or counter) *@
+<div class="modal fade" id="modalNpLog" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content np-modal">
+            <div class="np-modal-head">
+                <div class="np-modal-icon"><i class="fa fa-history"></i></div>
+                <div>
+                    <div class="np-modal-title" id="npLogTitle">History</div>
+                    <div class="np-modal-sub">Newest first</div>
+                </div>
+                <button type="button" class="np-close" data-dismiss="modal"><i class="fa fa-times"></i></button>
+            </div>
+            <div class="np-modal-body" id="npLogBody"></div>
+        </div>
+    </div>
+</div>
+
+<script type="text/javascript">
+    var documentNumberingConfig = {
+        canPattern: @(((bool)ViewData["Pattern"]) ? "true" : "false"),
+        canEdit: @(((bool)ViewData["Edit"]) ? "true" : "false"),
+        canReset: @(((bool)ViewData["Reset"]) ? "true" : "false"),
+        urls: {
+            patterns: "@Url.Action("Patterns", "MSequence")",
+            savePattern: "@Url.Action("SavePattern", "MSequence")",
+            patternLog: "@Url.Action("PatternLog", "MSequence")",
+            cancelPattern: "@Url.Action("CancelPattern", "MSequence")",
+            mapping: "@Url.Action("NumberMapping", "MSequence")",
+            mappingExcel: "@Url.Action("NumberMappingExcel", "MSequence")",
+            counters: "@Url.Action("Counters", "MSequence")",
+            counterLog: "@Url.Action("CounterLog", "MSequence")",
+            formats: "@Url.Action("Formats", "MSequence")",
+            validateFormat: "@Url.Action("ValidateFormat", "MSequence")",
+            saveFormat: "@Url.Action("SaveFormat", "MSequence")",
+            formatSetActive: "@Url.Action("FormatSetActive", "MSequence")",
+            deleteFormat: "@Url.Action("DeleteFormat", "MSequence")",
+            counterChange: "@Url.Action("CounterChange", "MSequence")",
+            countersExcel: "@Url.Action("DownloadExcel", "MSequence")"
+        }
+    };
+</script>
+<script src="~/js/views/document-numbering.js" asp-append-version="true"></script>

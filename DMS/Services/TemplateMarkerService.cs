@@ -32,6 +32,23 @@ namespace DMS.Services
 
         public static bool RequiresMarkers(int? documentId) => documentId != SprDocumentId;
 
+        /// <summary>True when the Excel file at <paramref name="path"/> has the marker DCS_&lt;key&gt; on any sheet.</summary>
+        public static bool FileHasMarker(string path, string key)
+        {
+            try
+            {
+                using var workbook = new Workbook();
+                workbook.LoadDocument(path);
+                string name = Prefix + key;
+                if (workbook.DefinedNames.Any(n => string.Equals(n.Name, name, StringComparison.OrdinalIgnoreCase))) return true;
+                return workbook.Worksheets.Any(ws => ws.DefinedNames.Any(n => string.Equals(n.Name, name, StringComparison.OrdinalIgnoreCase)));
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         public const string MissingMarkersMessage =
             "File Excel ini belum memiliki penanda pengesahan (Name berawalan DCS_), sehingga data dokumen dan tanda tangan tidak bisa dicetak. "
             + "Unduh template terbaru dari Template Center, salin isi dokumen ke template tersebut, lalu upload ulang.";
@@ -204,7 +221,190 @@ namespace DMS.Services
                 report.Warnings.Add($"Field {field} belum diberi penanda (DCS_F_{field}), jadi tidak akan terisi otomatis.");
             }
 
+            try
+            {
+                AddWidthWarnings(workbook, report);
+            }
+            catch
+            {
+                // the width check is advice only: it must never block an upload
+            }
+
             return report;
+        }
+
+        // ===================================================================
+        // Cek lebar sel (Hendra 2026-11-27): a date or number wider than its cell prints as
+        // ##### in Excel and in the PDF, and a document number too wide is cut off. Each
+        // DCS_F_ cell is tried with the longest value it can get; too narrow -> a warning, so
+        // Document Control widens the column in the template before anyone prints with it.
+        // ===================================================================
+
+        /// <summary>Longest realistic value per field. Text fields not listed are not checked (titles wrap).</summary>
+        static readonly Dictionary<string, string> WidthSampleText = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["DOCUMENT_CODE"] = "HMMI/SOP-QPA-00/001",
+            ["DEPARTMENT_CODE"] = "QPA",
+        };
+
+        /// <summary>The widest date: two-digit day, September (the longest month name).</summary>
+        static readonly DateTime WidthSampleDate = new DateTime(DateTime.Today.Year, 9, 28);
+
+        /// <summary>A cell too narrow for the value it gets.</summary>
+        public class WidthIssue
+        {
+            public string Field { get; set; }       // DOCUMENT_DATE
+            public string Label { get; set; }       // the label beside it in the file, e.g. "Tgl. Revisi"
+            public string Sheet { get; set; }
+            public string Cell { get; set; }        // AK10:AN10
+            public string Sample { get; set; }      // 28-September-2026
+            public int NeededPx { get; set; }
+            public int WidthPx { get; set; }
+            public bool IsNumber { get; set; }      // true: prints #####; false: cut off
+        }
+
+        /// <summary>Field names for a cell without a label beside it.</summary>
+        static readonly Dictionary<string, string> FieldDisplayNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["DOCUMENT_CODE"] = "Document No",
+            ["DOCUMENT_DATE"] = "Revision Date",
+            ["DOCUMENT_REVISION_0_DATE"] = "Issue Date",
+            ["REVISION"] = "Revision No",
+            ["DEPARTMENT_CODE"] = "Department",
+            ["NEXT_REVIEW_DATE"] = "Next Review Date",
+        };
+
+        /// <summary>
+        /// The same check for a document file uploaded in Document Maintenance: the approval sheet
+        /// is printed from that file, not from the category template, so a column narrowed or a
+        /// date format changed there (e.g. dd-mmmm-yyyy) prints ##### too. Advice only.
+        /// </summary>
+        public static List<WidthIssue> WidthIssues(Workbook workbook)
+        {
+            try
+            {
+                return HasMarkers(workbook) ? CollectWidthIssues(workbook) : new List<WidthIssue>();
+            }
+            catch
+            {
+                return new List<WidthIssue>();   // advice only
+            }
+        }
+
+        // Document Master (Document Control): one technical line per cell, sizes included.
+        static void AddWidthWarnings(Workbook workbook, Report report)
+        {
+            foreach (WidthIssue x in CollectWidthIssues(workbook))
+            {
+                string where = $"{x.Sheet}!{x.Cell}";
+                bool isDate = x.Field.Contains("DATE", StringComparison.OrdinalIgnoreCase);
+                if (isDate)
+                {
+                    // dates are shrunk to fit (2026-11-27); a warning means the date would be tiny
+                    report.Warnings.Add($"Sel {x.Field} ({where}) terlalu sempit: tanggal \"{x.Sample}\" (format dd-mm-yyyy) butuh ±{x.NeededPx} px, tersedia {x.WidthPx} px, sehingga hurufnya akan dikecilkan di bawah 7 pt dan sulit dibaca. Perlebar kolomnya.");
+                    continue;
+                }
+                report.Warnings.Add(x.IsNumber
+                    ? $"Sel {x.Field} ({where}) terlalu sempit: nilai seperti \"{x.Sample}\" butuh ±{x.NeededPx} px, tersedia {x.WidthPx} px, sehingga akan tercetak #####. Perlebar kolomnya atau kecilkan hurufnya."
+                    : $"Sel {x.Field} ({where}) terlalu sempit: nilai seperti \"{x.Sample}\" butuh ±{x.NeededPx} px, tersedia {x.WidthPx} px, sehingga akan terpotong. Perlebar kolomnya atau kecilkan hurufnya.");
+            }
+        }
+
+        // The label written to the left of a cell in the same row ("Tgl. Revisi"), if any.
+        static string LabelBeside(Worksheet sheet, CellRange box)
+        {
+            int row = box.TopRowIndex;
+            for (int c = box.LeftColumnIndex - 1; c >= Math.Max(0, box.LeftColumnIndex - 12); c--)
+            {
+                Cell anchor = ResolveMergeAnchor(sheet[row, c]);
+                string text = CleanText(anchor.DisplayText);
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                text = text.Trim().TrimEnd(':').Trim();
+                return text.Length is > 0 and <= 40 ? text : null;
+            }
+            return null;
+        }
+
+        static List<WidthIssue> CollectWidthIssues(Workbook workbook)
+        {
+            var issues = new List<WidthIssue>();
+            DevExpress.Office.DocumentUnit previousUnit = workbook.Unit;
+            workbook.Unit = DevExpress.Office.DocumentUnit.Point;
+            using var bitmap = new Bitmap(1, 1);
+            using Graphics graphics = Graphics.FromImage(bitmap);
+            graphics.PageUnit = GraphicsUnit.Point;
+
+            try
+            {
+                foreach (Worksheet sheet in workbook.Worksheets)
+                {
+                    foreach (KeyValuePair<string, CellRange> marker in Collect(workbook, sheet))
+                    {
+                        if (!marker.Key.StartsWith("F_", StringComparison.OrdinalIgnoreCase)) continue;
+                        string field = marker.Key.Substring(2).ToUpperInvariant();
+                        PropertyInfo property = FindProperty(field);
+                        if (property == null) continue;
+                        Type type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+
+                        CellRange box = ExpandToMergedArea(sheet, marker.Value);
+                        Cell cell = sheet[box.TopRowIndex, box.LeftColumnIndex];
+                        if (cell.Alignment.ShrinkToFit) continue;   // Excel shrinks it to fit by itself
+
+                        string sample;
+                        bool isNumber;
+                        if (type == typeof(DateTime))
+                        {
+                            // Dates are printed dd-mm-yyyy and shrunk to fit (2026-11-27): only a
+                            // cell so narrow that the date would end up tiny is worth a warning.
+                            sample = WidthSampleDate.ToString(DateFormatNet);
+                            double dateWidth = VisibleWidth(sheet, box);
+                            if (dateWidth <= 0 || DateFitSize(cell, sample, dateWidth) >= DateReadableFontSize) continue;
+                            isNumber = true;
+                        }
+                        else if (type == typeof(int) || type == typeof(long) || type == typeof(decimal) || type == typeof(double))
+                        {
+                            sample = "99";
+                            isNumber = true;
+                        }
+                        else if (WidthSampleText.TryGetValue(field, out string text) && !cell.Alignment.WrapText)
+                        {
+                            sample = text;
+                            isNumber = false;
+                        }
+                        else continue;
+                        if (string.IsNullOrEmpty(sample)) continue;
+
+                        double width = 0;
+                        for (int c = box.LeftColumnIndex; c <= box.RightColumnIndex; c++)
+                            if (sheet.Columns[c].Visible) width += sheet.Columns[c].Width;
+                        if (width <= 0) continue;
+
+                        using var font = new Font(string.IsNullOrEmpty(cell.Font.Name) ? "Arial" : cell.Font.Name,
+                            (float)(cell.Font.Size > 0 ? cell.Font.Size : 10),
+                            cell.Font.Bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
+                        double needed = graphics.MeasureString(sample, font, int.MaxValue, StringFormat.GenericTypographic).Width + 4;
+                        if (needed <= width) continue;
+
+                        issues.Add(new WidthIssue
+                        {
+                            Field = field,
+                            Label = LabelBeside(sheet, box) ?? (FieldDisplayNames.TryGetValue(field, out string name) ? name : field),
+                            Sheet = sheet.Name,
+                            Cell = box.GetReferenceA1(),
+                            Sample = sample,
+                            // pixels at 100% zoom, as the Excel column-width tooltip shows them
+                            NeededPx = (int)Math.Ceiling(needed * 96 / 72),
+                            WidthPx = (int)Math.Floor(width * 96 / 72),
+                            IsNumber = isNumber,
+                        });
+                    }
+                }
+            }
+            finally
+            {
+                workbook.Unit = previousUnit;
+            }
+            return issues;
         }
 
         static int BoxSortOrder(string key)
@@ -254,15 +454,24 @@ namespace DMS.Services
 
                 if (type == typeof(DateTime))
                 {
+                    // Revision Date of Rev. 0 (Hendra 2026-12-10): the first issue has not been revised
+                    // yet, so it prints "-"; the Issue Date (DOCUMENT_REVISION_0_DATE) is filled as before.
+                    if (property.Name == nameof(DocumentMaintenance.DOCUMENT_DATE) && (document.REVISION ?? 0) == 0)
+                    {
+                        SetValueBlackFont(cell, "-");
+                        continue;
+                    }
+
                     if (value is DateTime date)
                     {
-                        // Tanggal ditulis sebagai nilai tanggal sungguhan dan MENGIKUTI format
-                        // tanggal yang dipilih pemilik template di sel itu (mis. dd-mmm-yy);
-                        // sel berformat General diberi dd-mmm-yy. Kalau formatnya terlalu lebar
-                        // untuk selnya, Excel menampilkan ##### - kelihatan lewat Preview.
+                        // One date format on every approval sheet (Hendra 2026-11-27): dd-mm-yyyy,
+                        // whatever format the cell has in the file (a dd-mmmm-yyyy cell printed
+                        // "28-September-2026" as #####). Still a real date value; the font is
+                        // made smaller when the date does not fit the cell, so never #####.
                         cell.Value = date;
-                        if (!IsDateNumberFormat(cell.NumberFormat)) cell.NumberFormat = "dd-mmm-yy";
+                        cell.NumberFormat = DateFormat;
                         cell.Font.Color = Color.Black;
+                        FitDateCell(workbook, sheet, ExpandToMergedArea(sheet, marker.Value), cell, date.ToString(DateFormatNet));
                     }
                     else
                     {
@@ -317,6 +526,175 @@ namespace DMS.Services
                 {
                     AddPicture(sheet, fill.SignatureFullPath, signRange);
                 }
+            }
+
+            UniformNameFontSize(workbook, sheet, markers
+                .Where(m => m.Key.StartsWith("NAME_", StringComparison.OrdinalIgnoreCase))
+                .Select(m => m.Value));
+        }
+
+        /// <summary>Smallest font size a name is printed at before it is split over two lines.</summary>
+        const double NameMinFontSize = 8;
+        /// <summary>Last resort for a name too long even for two lines at the minimum size.</summary>
+        const double NameFloorFontSize = 6;
+
+        /// <summary>
+        /// Name boxes (Hendra 2026-11-26), in this order:
+        ///   1. every name keeps the template's size when it fits;
+        ///   2. otherwise all names on the sheet shrink to one common size, but not below 8 pt;
+        ///   3. a name that still does not fit at that size is split over two lines at a space
+        ///      (the row is made taller when the box has no room for the second line).
+        /// Before this, one long name made every name on the sheet tiny (one common size, no floor).
+        /// </summary>
+        static void UniformNameFontSize(Workbook workbook, Worksheet sheet, IEnumerable<CellRange> nameRanges)
+        {
+            DevExpress.Office.DocumentUnit previousUnit = workbook.Unit;
+            try
+            {
+                workbook.Unit = DevExpress.Office.DocumentUnit.Point;
+
+                var cells = new List<(Cell Cell, CellRange Box, double Width, string Text, double Fit1, float TemplateSize, Font Font)>();
+                using var bitmap = new Bitmap(1, 1);
+                using Graphics graphics = Graphics.FromImage(bitmap);
+                graphics.PageUnit = GraphicsUnit.Point;
+
+                // width of a text at the template size, in points
+                double Measure(string s, Font f) =>
+                    graphics.MeasureString(s, f, int.MaxValue, StringFormat.GenericTypographic).Width;
+                // the size at which a line of this width fits the box: a little room for the cell's
+                // inner margin and the PDF renderer's own metrics
+                static double FitSize(float templateSize, double boxWidth, double textWidth) =>
+                    textWidth <= 0 ? templateSize : templateSize * (boxWidth - 4) * 0.95 / textWidth;
+
+                try
+                {
+                    foreach (CellRange range in nameRanges)
+                    {
+                        CellRange box = ExpandToMergedArea(sheet, range);
+                        double width = 0;
+                        for (int c = box.LeftColumnIndex; c <= box.RightColumnIndex; c++)
+                            if (sheet.Columns[c].Visible) width += sheet.Columns[c].Width;
+                        Cell cell = sheet[box.TopRowIndex, box.LeftColumnIndex];
+                        string text = cell.DisplayText;
+                        if (string.IsNullOrEmpty(text) || width <= 0) continue;
+
+                        float templateSize = (float)cell.Font.Size;
+                        var font = new Font(string.IsNullOrEmpty(cell.Font.Name) ? "Arial" : cell.Font.Name, templateSize,
+                            cell.Font.Bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
+                        cells.Add((cell, box, width, text, FitSize(templateSize, width, Measure(text, font)), templateSize, font));
+                    }
+                    if (cells.Count == 0) return;
+
+                    // 1 + 2: one common size, from the template's size down to the minimum
+                    double common = cells.Max(x => (double)x.TemplateSize);
+                    foreach (var x in cells) common = Math.Min(common, x.Fit1);
+                    double minimum = Math.Min(NameMinFontSize, cells.Max(x => (double)x.TemplateSize));
+                    common = Math.Max(minimum, Math.Floor(common * 2) / 2);   // half points
+
+                    foreach (var x in cells)
+                    {
+                        x.Cell.Font.Size = common;
+                        if (x.Fit1 >= common) continue;   // fits on one line
+
+                        // 3: split at the space that gives the shortest longest line
+                        string[] words = x.Text.Split(' ');
+                        if (words.Length < 2)
+                        {
+                            // one long word: nothing to split, shrink it on its own
+                            x.Cell.Font.Size = Math.Max(NameFloorFontSize, Math.Floor(x.Fit1 * 2) / 2);
+                            continue;
+                        }
+                        string bestText = null;
+                        double bestWidth = double.MaxValue;
+                        for (int i = 1; i < words.Length; i++)
+                        {
+                            string first = string.Join(" ", words, 0, i);
+                            string second = string.Join(" ", words, i, words.Length - i);
+                            double w = Math.Max(Measure(first, x.Font), Measure(second, x.Font));
+                            if (w < bestWidth) { bestWidth = w; bestText = first + "\n" + second; }
+                        }
+                        double fit2 = FitSize(x.TemplateSize, x.Width, bestWidth);
+                        double size = fit2 >= common ? common : Math.Max(NameFloorFontSize, Math.Floor(fit2 * 2) / 2);
+
+                        x.Cell.Value = bestText;
+                        x.Cell.Font.Size = size;
+                        x.Cell.Alignment.ShrinkToFit = false;
+                        x.Cell.Alignment.WrapText = true;
+
+                        // room for two lines: grow the box's last row when needed
+                        double height = 0;
+                        for (int r = x.Box.TopRowIndex; r <= x.Box.BottomRowIndex; r++)
+                            if (sheet.Rows[r].Visible) height += sheet.Rows[r].Height;
+                        double needed = size * 2 * 1.25 + 3;
+                        if (height < needed)
+                            sheet.Rows[x.Box.BottomRowIndex].Height += needed - height;
+                    }
+                }
+                finally
+                {
+                    foreach (var x in cells) x.Font.Dispose();
+                }
+            }
+            finally
+            {
+                workbook.Unit = previousUnit;
+            }
+        }
+
+        /// <summary>The date format of every approval sheet (Hendra 2026-11-27).</summary>
+        public const string DateFormat = "dd-mm-yyyy";
+        const string DateFormatNet = "dd-MM-yyyy";
+        /// <summary>Room the PDF renderer needs beside the text, in points (measured: 0.5-1.5).</summary>
+        const double DateCellPadding = 2.5;
+        /// <summary>A date is never printed smaller than this.</summary>
+        const double DateFloorFontSize = 6;
+        /// <summary>The width check warns when a date would be shrunk below this.</summary>
+        const double DateReadableFontSize = 7;
+
+        /// <summary>
+        /// The font size at which <paramref name="text"/> fits <paramref name="width"/> points:
+        /// the cell's own size when it fits, else smaller in half points.
+        /// </summary>
+        static double DateFitSize(Cell cell, string text, double width)
+        {
+            double size = cell.Font.Size > 0 ? cell.Font.Size : 10;
+            using var bitmap = new Bitmap(1, 1);
+            using Graphics graphics = Graphics.FromImage(bitmap);
+            graphics.PageUnit = GraphicsUnit.Point;
+            using var font = new Font(string.IsNullOrEmpty(cell.Font.Name) ? "Arial" : cell.Font.Name, (float)size,
+                cell.Font.Bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
+            double textWidth = graphics.MeasureString(text, font, int.MaxValue, StringFormat.GenericTypographic).Width;
+            if (textWidth <= 0 || textWidth + DateCellPadding <= width) return size;
+            return Math.Floor(size * (width - DateCellPadding) / textWidth * 2) / 2;
+        }
+
+        static double VisibleWidth(Worksheet sheet, CellRange box)
+        {
+            double width = 0;
+            for (int c = box.LeftColumnIndex; c <= box.RightColumnIndex; c++)
+                if (sheet.Columns[c].Visible) width += sheet.Columns[c].Width;
+            return width;
+        }
+
+        /// <summary>A date too wide for its cell gets a smaller font instead of printing #####.</summary>
+        static void FitDateCell(Workbook workbook, Worksheet sheet, CellRange box, Cell cell, string text)
+        {
+            DevExpress.Office.DocumentUnit previousUnit = workbook.Unit;
+            try
+            {
+                workbook.Unit = DevExpress.Office.DocumentUnit.Point;
+                double width = VisibleWidth(sheet, box);
+                if (width <= 0) return;
+                double size = DateFitSize(cell, text, width);
+                if (size < cell.Font.Size) cell.Font.Size = Math.Max(DateFloorFontSize, size);
+            }
+            catch
+            {
+                // the date is written anyway; only the size could not be fitted
+            }
+            finally
+            {
+                workbook.Unit = previousUnit;
             }
         }
 
@@ -401,7 +779,7 @@ namespace DMS.Services
 
         public static void SetValueBlackFont(Cell cell, string value)
         {
-            cell.SetValueFromText(value);
+            cell.SetValueFromText(CleanText(value));
             cell.Font.Color = Color.Black;
         }
 
@@ -448,17 +826,32 @@ namespace DMS.Services
         public static void WriteNameCellSafely(Worksheet sheet, int row, int col, int mergeCellCol, string value)
         {
             IList<CellRange> existingMerges = sheet[row, col].GetMergedRanges();
+            Cell target;
             if (existingMerges.Count > 0)
             {
                 CellRange existing = existingMerges[0];
-                SetValueBlackFontBottomAligned(sheet[existing.TopRowIndex, existing.LeftColumnIndex], value);
+                target = sheet[existing.TopRowIndex, existing.LeftColumnIndex];
+                SetValueBlackFontBottomAligned(target, value);
             }
             else
             {
-                SetValueBlackFontBottomAligned(sheet[row, col], value);
+                target = sheet[row, col];
+                SetValueBlackFontBottomAligned(target, value);
                 sheet.MergeCells(sheet.Range.FromLTRB(col, row, col + mergeCellCol - 1, row));
             }
+
+            // A name box is narrow (often ~16 characters at the template's 11pt); a longer name
+            // was clipped on both sides. Shrink it to fit the box instead (Hendra 2026-11-25).
+            target.Alignment.ShrinkToFit = true;
         }
+
+        /// <summary>
+        /// Tabs and non-breaking spaces become a single space, carriage returns are dropped and the
+        /// ends are trimmed (line breaks inside the text are kept). A name stored with a trailing
+        /// tab (user "dani", 2026-11-25) was not drawn at all in the PDF.
+        /// </summary>
+        public static string CleanText(string value) =>
+            value == null ? null : Regex.Replace(value.Replace("\r", ""), @"[ \t ]+", " ").Trim();
 
         // Gambar dimuat di dalam kotak dengan rasio asli (tidak diregangkan) dan
         // diletakkan di tengah, sedikit lebih kecil dari kotak - tanda tangan elektronik

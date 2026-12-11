@@ -90,6 +90,127 @@ namespace DMS.Controllers
             return View(info);
         }
 
+        // ---------- Document QR code (request Hendra 2026-11-27, Services/DocumentQrService) ----------
+
+        public class DocumentScanInfo
+        {
+            public string No { get; set; }
+            public int? Revision { get; set; }
+            public int? CopyNo { get; set; }
+            public bool Found { get; set; }
+            public string Title { get; set; }
+            public string Department { get; set; }
+            public string System { get; set; }
+            public string StatusCode { get; set; }
+            public string StatusName { get; set; }
+            public DateTime? DocumentDate { get; set; }
+            public bool IsLive { get; set; }            // still in TB_R_DOCUMENT (not moved to history)
+            public int? CurrentRevision { get; set; }   // highest approved / effective revision
+            public string RenumberedTo { get; set; }    // the number this document continues under (Organization Change)
+            // controlled copy
+            public bool CopyFound { get; set; }
+            public string CopyRecipient { get; set; }
+            public string CopyIssuedBy { get; set; }
+            public DateTime? CopyIssuedDt { get; set; }
+            public string CopyWithdrawnBy { get; set; }
+            public DateTime? CopyWithdrawnDt { get; set; }
+            public string CopyWithdrawNote { get; set; }
+            public List<(string Kind, string Name, string Position, DateTime SignedDt)> Signatures { get; set; } = new();
+
+            // OK = current revision | OBSOLETE | DRAFT (not approved yet) | INVALID (rejected / deleted) | NOTFOUND
+            public string Verdict { get; set; }
+        }
+
+        static readonly string[] EffectiveStatuses = { "1", "5", "6" };
+
+        /// <summary>
+        /// Opened by scanning the QR printed on a document page (or typed by a USB scanner into the
+        /// search box): is this revision the current one, and is this numbered copy still in
+        /// circulation. Login required. The document itself opens through Search, which applies the
+        /// usual right to view.
+        /// </summary>
+        public IActionResult Doc(string no, int? rev, int? copy)
+        {
+            if (GetLoginUsername() == null)
+                return Redirect("/Auth/Login?param=" + Uri.EscapeDataString(Request.Path + Request.QueryString));
+
+            ViewData["Title"] = "Document Check";
+            no = (no ?? "").Trim();
+            var info = new DocumentScanInfo { No = no, Revision = rev, CopyNo = copy, Verdict = "NOTFOUND" };
+            if (no.Length == 0 || no.Length > 255) return View(info);
+
+            // the scanned revision (live first, else the last history row); without rev, the latest live one
+            var row = OrgChangeService.Query(db, @"
+                SELECT TOP 1 * FROM (
+                    SELECT DOCUMENT_TRANSACTION_ID, REVISION, DOCUMENT_TRANSACTION_NAME, DEPARTMENT_NAME, MGMT_SYSTEM,
+                           STATUS, DOCUMENT_DATE, 1 AS IS_LIVE, 0 AS ORD
+                    FROM dbo.TB_R_DOCUMENT
+                    WHERE DOCUMENT_CODE = @NO AND (@REV IS NULL OR REVISION = @REV) AND ISNULL(DELETE_FLAG, 0) = 0
+                    UNION ALL
+                    SELECT DOCUMENT_TRANSACTION_ID, REVISION, DOCUMENT_TRANSACTION_NAME, DEPARTMENT_NAME, MGMT_SYSTEM,
+                           STATUS, DOCUMENT_DATE, 0, DOCUMENT_HISTORY_ID
+                    FROM dbo.TB_R_DOCUMENT_HISTORY
+                    WHERE DOCUMENT_CODE = @NO AND (@REV IS NULL OR REVISION = @REV)
+                ) X ORDER BY IS_LIVE DESC, REVISION DESC, ORD DESC",
+                ("@NO", no), ("@REV", (object)rev ?? DBNull.Value)).FirstOrDefault();
+
+            var current = OrgChangeService.Scalar(db, @"
+                SELECT MAX(REVISION) FROM dbo.TB_R_DOCUMENT
+                WHERE DOCUMENT_CODE = @NO AND STATUS IN ('1', '5', '6') AND ISNULL(DELETE_FLAG, 0) = 0", ("@NO", no));
+            info.CurrentRevision = current == null || current == DBNull.Value ? null : Convert.ToInt32(current);
+            info.RenumberedTo = OrgChangeService.Scalar(db, @"
+                SELECT TOP 1 DOCUMENT_CODE FROM dbo.TB_R_DOCUMENT
+                WHERE PREVIOUS_DOCUMENT_CODE = @NO AND ISNULL(DELETE_FLAG, 0) = 0 ORDER BY REVISION DESC", ("@NO", no)) as string;
+
+            if (row != null)
+            {
+                info.Found = true;
+                info.Revision ??= row["REVISION"] == null ? null : Convert.ToInt32(row["REVISION"]);
+                info.Title = row["DOCUMENT_TRANSACTION_NAME"] as string;
+                info.Department = row["DEPARTMENT_NAME"] as string;
+                info.System = row["MGMT_SYSTEM"] as string;
+                info.StatusCode = Convert.ToString(row["STATUS"]);
+                info.DocumentDate = row["DOCUMENT_DATE"] as DateTime?;
+                info.IsLive = Convert.ToInt32(row["IS_LIVE"]) == 1;
+                info.StatusName = OrgChangeService.Scalar(db,
+                    "SELECT SYSTEM_VALUE FROM dbo.TB_M_SYSTEM WHERE SYSTEM_TYPE = 'DOC_STATUS' AND SYSTEM_CODE = @C", ("@C", info.StatusCode)) as string;
+
+                info.Verdict = !info.IsLive || info.StatusCode == "4" || (info.CurrentRevision != null && info.Revision < info.CurrentRevision)
+                        ? "OBSOLETE"
+                    : EffectiveStatuses.Contains(info.StatusCode) ? "OK"
+                    : info.StatusCode == "0" ? "DRAFT"
+                    : "INVALID";
+
+                foreach (var s in OrgChangeService.Query(db, @"
+                    SELECT KIND, SIGNER_NAME, SIGNER_POSITION, SIGNED_DT FROM dbo.TB_R_SIGNATURE
+                    WHERE DOCUMENT_TRANSACTION_ID = @ID
+                    ORDER BY CASE KIND WHEN 'CREATOR' THEN 0 WHEN 'APPROVAL' THEN 1 ELSE 2 END, SIGNED_DT",
+                    ("@ID", row["DOCUMENT_TRANSACTION_ID"])))
+                    info.Signatures.Add((s["KIND"] as string, s["SIGNER_NAME"] as string, s["SIGNER_POSITION"] as string, Convert.ToDateTime(s["SIGNED_DT"])));
+            }
+
+            if (copy != null && info.Found)
+            {
+                var c = OrgChangeService.Query(db, @"
+                    SELECT TOP 1 RECIPIENT, CREATED_BY, CREATED_DT, WITHDRAWN_BY, WITHDRAWN_DT, WITHDRAW_NOTE
+                    FROM dbo.TB_R_DOCUMENT_EXPORT
+                    WHERE DOCUMENT_CODE = @NO AND REVISION = @REV AND COPY_NO = @COPY AND PURPOSE = 'CONTROLLED'
+                    ORDER BY EXPORT_ID DESC",
+                    ("@NO", no), ("@REV", (object)info.Revision ?? DBNull.Value), ("@COPY", copy.Value)).FirstOrDefault();
+                if (c != null)
+                {
+                    info.CopyFound = true;
+                    info.CopyRecipient = c["RECIPIENT"] as string;
+                    info.CopyIssuedBy = c["CREATED_BY"] as string;
+                    info.CopyIssuedDt = c["CREATED_DT"] as DateTime?;
+                    info.CopyWithdrawnBy = c["WITHDRAWN_BY"] as string;
+                    info.CopyWithdrawnDt = c["WITHDRAWN_DT"] as DateTime?;
+                    info.CopyWithdrawNote = c["WITHDRAW_NOTE"] as string;
+                }
+            }
+            return View(info);
+        }
+
         // The signed revision is either still live in TB_R_DOCUMENT, or was moved to
         // TB_R_DOCUMENT_HISTORY when a newer revision was approved.
         SignatureInfo Load(string token)

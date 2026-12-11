@@ -22,7 +22,6 @@ namespace DMS.Services
         private readonly string baseUrl;
 
         private DocumentMaintenanceRepo documentMaintenanceRepo = DocumentMaintenanceRepo.Instance;
-        private UserRepo userRepo = UserRepo.Instance;
         private MSystemRepo mSystemRepo = MSystemRepo.Instance;
         private NotificationRepo notificationRepo = NotificationRepo.Instance;
 
@@ -44,8 +43,6 @@ namespace DMS.Services
                 return;
             }
 
-            IList<User> allUsers = userRepo.Search(new User(), db, null, null);
-
             IList<MSystem> emailTemplate = mSystemRepo.Search(new MSystem { SYSTEM_TYPE = "DOCUMENT_REVIEW_REMINDER_EMAIL_TEMPLATE" }, db, null, null);
             IList<MSystem> notificationTemplate = mSystemRepo.Search(new MSystem { SYSTEM_TYPE = "DOCUMENT_REVIEW_REMINDER_NOTIFICATION" }, db, null, null);
             bool emailEnabled = NotificationSettingRepo.Instance.IsEmailEnabled("DOCUMENT_REVIEW_REMINDER", db);
@@ -58,23 +55,12 @@ namespace DMS.Services
                     ? document.NEXT_REVIEW_DATE.Value.ToString("dddd, d MMMM yyyy", cultureInfo)
                     : "-";
 
-                List<User> recipients = new List<User>();
-
-                User creator = allUsers.FirstOrDefault(x => x.USERNAME == document.DOCUMENT_CREATOR);
-                if (creator != null)
-                {
-                    recipients.Add(creator);
-                }
-
-                // Management System (2026-11-19): the Document Control of this document's system
-                var systemControllers = DocumentAccessService.DocumentControlUsernamesFor(db, document.DOCUMENT_TRANSACTION_ID);
-                foreach (User docControlUser in allUsers.Where(u => systemControllers.Contains(u.USERNAME)))
-                {
-                    if (!recipients.Any(x => x.USERNAME == docControlUser.USERNAME))
-                    {
-                        recipients.Add(docControlUser);
-                    }
-                }
+                // the creator and the Document Control of this document's management system
+                List<User> recipients = NotificationRecipientService.ForUsernames(db, document.DOCUMENT_CREATOR)
+                    .Concat(NotificationRecipientService.ForDocumentControl(db, document.DOCUMENT_TRANSACTION_ID))
+                    .GroupBy(x => x.USERNAME, StringComparer.OrdinalIgnoreCase)
+                    .Select(x => x.First())
+                    .ToList();
 
                 if (recipients.Count == 0)
                 {
@@ -89,7 +75,7 @@ namespace DMS.Services
 
                 foreach (User recipient in recipients)
                 {
-                    if (emailEnabled && !string.IsNullOrEmpty(recipient.EMAIL))
+                    if (emailEnabled && recipient.CAN_EMAIL)
                     {
                         string body = emailTemplate.Where(x => x.SYSTEM_CODE == "BODY").First().SYSTEM_VALUE
                             .Replace("{FULL_NAME}", recipient.FULL_NAME)

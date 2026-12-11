@@ -73,7 +73,7 @@ $(document).ready(function () {
             visible: true,
             displayMode: "compact",
             showPageSizeSelector: true,
-            allowedPageSizes: [10, 25, 50, 100],
+            allowedPageSizes: DMS_PAGE_SIZES,
             showInfo: true,
             showNavigationButtons: true
         },
@@ -83,10 +83,7 @@ $(document).ready(function () {
         },
         columnFixing: { enabled: true },
         onSelectionChanged: function (e) {
-            if (e.selectedRowKeys.length > 1) {
-                e.component.selectRows(e.currentSelectedRowKeys, false);
-                return;
-            }
+            if (dmsKeepOneSelected(e)) return;
             updateActionButtons();
         },
         columns: [

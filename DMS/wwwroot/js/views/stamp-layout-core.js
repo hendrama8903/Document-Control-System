@@ -5,8 +5,8 @@
 // limits = { safeMarginPt, minWidthPt, maxWidthPt, noteHeightPt } from StampLayoutService.
 var StampCore = (function () {
     var MM = 2.83465;
-    var TYPES = ["MASTER", "CONTROLLED", "UNCONTROLLED", "OBSOLETE"];
-    var NAMES = { MASTER: "Master", CONTROLLED: "Controlled Copy", UNCONTROLLED: "Uncontrolled Copy", OBSOLETE: "Obsolete" };
+    var TYPES = ["MASTER", "CONTROLLED", "UNCONTROLLED", "OBSOLETE", "QR"];
+    var NAMES = { MASTER: "Master", CONTROLLED: "Controlled Copy", UNCONTROLLED: "Uncontrolled Copy", OBSOLETE: "Obsolete", QR: "QR Code" };
 
     function key(type, orientation) { return type + "|" + orientation; }
     function clone(map) { return JSON.parse(JSON.stringify(map)); }
@@ -44,7 +44,8 @@ var StampCore = (function () {
         var p = positions[key(type, orientationOf(pageW, pageH))];
         var safe = limits.safeMarginPt;
         var usable = Math.max(1, pageW - 2 * safe);
-        var w = clamp(p.w / 100 * pageW, Math.min(limits.minWidthPt, usable), Math.min(limits.maxWidthPt, usable));
+        var range = widthRangePt(limits, type);
+        var w = clamp(p.w / 100 * pageW, Math.min(range.min, usable), Math.min(range.max, usable));
         var h = w * (aspect[type] || 0.25);
         var block = h + (hasNote(type) ? limits.noteHeightPt : 0);
         var rot = p.r || 0, a = rot * Math.PI / 180;
@@ -53,6 +54,17 @@ var StampCore = (function () {
         var cx = clamp(p.x / 100 * pageW + w / 2, safe + halfW, pageW - safe - halfW);
         var cy = clamp(p.y / 100 * pageH + block / 2, safe + halfH, pageH - safe - halfH);
         return { x: cx - w / 2, y: cy - block / 2, w: w, h: h, block: block, r: rot, halfW: halfW, halfH: halfH };
+    }
+
+    // Width limits in points: the document QR code (2026-11-27) is much smaller than a stamp.
+    function widthRangePt(limits, type) {
+        return type === "QR" ? { min: limits.qrMinWidthPt, max: limits.qrMaxWidthPt } : { min: limits.minWidthPt, max: limits.maxWidthPt };
+    }
+
+    // Width slider range in whole mm.
+    function widthRangeMm(limits, type) {
+        var r = widthRangePt(limits, type);
+        return { min: Math.ceil(r.min / MM), max: Math.floor(r.max / MM) };
     }
 
     // Stores a rectangle in points as percentages of the page, clamped first. r (degrees)
@@ -117,7 +129,7 @@ var StampCore = (function () {
     }
 
     return {
-        MM: MM, TYPES: TYPES, NAMES: NAMES,
+        MM: MM, TYPES: TYPES, NAMES: NAMES, widthRangeMm: widthRangeMm,
         key: key, clone: clone, hasNote: hasNote, clamp: clamp, orientationOf: orientationOf,
         toMap: toMap, toList: toList, place: place, setPt: setPt, loadAspects: loadAspects,
         normAngle: normAngle, boxCss: boxCss, addRotateHandles: addRotateHandles, angleFromPointer: angleFromPointer

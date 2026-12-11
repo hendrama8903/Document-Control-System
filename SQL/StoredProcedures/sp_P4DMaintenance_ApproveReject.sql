@@ -60,9 +60,23 @@ BEGIN TRY
 	UPDATE TB_R_CTRL_DOCUMENT
 	SET [STATUS] = IIF(@IS_APPROVED = 'Y', '1', '3')
 		, [REMARKS] = IIF(@IS_APPROVED = 'Y', [REMARKS], @REMARKS)
+		-- who rejected and when (2026-12-09); CHANGED_BY moves on with later edits such as Update Location
+		, REJECTED_BY = IIF(@IS_APPROVED = 'Y', REJECTED_BY, @LOGIN_USER)
+		, REJECTED_DT = IIF(@IS_APPROVED = 'Y', REJECTED_DT, GETDATE())
 		, CHANGED_BY = @LOGIN_USER
 		, CHANGED_DT = GETDATE()
 	WHERE DOCUMENT_CTRL_ID = @DOCUMENT_CTRL_ID
+		AND [STATUS] = '0'
+
+	-- Concurrency (2026-11-21): the Draft check above and this update are two statements, so a
+	-- Receive and a Reject (or two clicks) at the same moment both passed it and the last one won.
+	-- Only the one that still finds it Draft changes it now; the other is told to refresh.
+	IF @@ROWCOUNT = 0
+	BEGIN
+		SET @RETURN_MSG = 'ERROR: Document No ' + IIF(ISNULL(@DOCUMENT_CODE, '') = '', @cur_DOCUMENT_NO, @DOCUMENT_CODE) + ' was just processed by another user. Please refresh.';
+		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
+		RETURN 0;
+	END
 
 	SET @RETURN_MSG = 'Successfully '+ IIF(@IS_APPROVED = 'Y', 'Receive', 'Reject') +' Data'
 	EXEC sp_WriteLog @PROCESS_ID, '2', 'INF', @RETURN_MSG, @LOCATION, @LOGIN_USER

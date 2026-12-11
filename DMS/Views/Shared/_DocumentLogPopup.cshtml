@@ -1,0 +1,37 @@
+@* Document Log (2026-12-09): who viewed, downloaded, printed or acknowledged one document.
+   Shared by Document Preparation and Document Registration; opened with onclickLog(documentId). *@
+<link rel="stylesheet" href="~/css/views/shared/document-log-popup.css" asp-append-version="true" />
+
+<div class="modal fade" id="modalDocumentLog" role="dialog" aria-labelledby="modalDocumentLog-title" aria-hidden="true" data-backdrop="static" data-keyboard="false" style="z-index: 1055">
+    <div class="modal-dialog modal-md">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal"><span aria-hidden="true">&times;</span><span class="sr-only">Close</span></button>
+                <h4 class="modal-title" id="modalDocumentLog-title">Document Log</h4>
+            </div>
+
+            <div class="modal-body">
+                <div class="dlp-stats">
+                    <div class="dlp-stat view"><i class="fa fa-eye"></i><div><b id="dlpView">0</b><span>Views</span></div></div>
+                    <div class="dlp-stat download"><i class="fa fa-download"></i><div><b id="dlpDownload">0</b><span>Downloads</span></div></div>
+                    <div class="dlp-stat print"><i class="fa fa-print"></i><div><b id="dlpPrint">0</b><span>Prints</span></div></div>
+                    <div class="dlp-stat ack"><i class="fa fa-check-circle"></i><div><b id="dlpAck">0</b><span>Acknowledged</span></div></div>
+                </div>
+                <div id="datagridDocumentLog"></div>
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" class="btn dp-btn dp-btn-outline" data-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="text/javascript">
+    var documentLogPopupConfig = {
+        urls: {
+            getDocumentLog: "@Url.Action("GetDocumentLog", "DocumentMaintenance")"
+        }
+    };
+</script>
+<script src="~/js/views/document-log-popup.js" asp-append-version="true"></script>

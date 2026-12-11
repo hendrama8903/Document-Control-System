@@ -1,4 +1,5 @@
 <link rel="stylesheet" href="~/css/views/DocumentMaintenance/_DocumentHistoryPopup.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/css/views/shared/rejection-card.css" asp-append-version="true" />
 
 <div class="modal fade" id="modalDocumentHistory" role="dialog" aria-labelledby="basicModal" aria-hidden="true" data-backdrop="static" data-keyboard="false">
     <div class="modal-dialog modal-lg">
@@ -27,8 +28,11 @@
 <script type="text/javascript">
     var documentHistoryPopupConfig = {
         urls: {
-            searchHistory: "@Url.Action("SearchHistory", "DocumentMaintenance")"
+            searchHistory: "@Url.Action("SearchHistory", "DocumentMaintenance")",
+            // a revision rejected by QMS: its document with the QMS markup layer (2026-12-10)
+            viewAttachment: '@Html.Raw(Url.Action("ViewAttachment", "DocumentMaintenance", new { FILE_PATH = "-1", DOCUMENT_TRANSACTION_ID = "-2", type = "-3" }))'
         }
     };
 </script>
+<script src="~/js/rejection-card.js" asp-append-version="true"></script>
 <script src="~/js/views/document-history-popup.js" asp-append-version="true"></script>

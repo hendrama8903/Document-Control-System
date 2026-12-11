@@ -348,7 +348,9 @@ namespace DMS.Controllers
             try
             {
                 DocumentMaintenance result = documentMaintenanceRepo.Search(data, null, db, 1, 1).FirstOrDefault();
-                return Json(new { status = true, data = result });
+                // the management system, for the document summary in Register Document (2026-11-26)
+                string system = result == null ? null : MgmtSystemService.CategorySystem(db, result.DOCUMENT_ID);
+                return Json(new { status = true, data = result, system });
             }
             catch (Exception ex)
             {
@@ -436,28 +438,10 @@ namespace DMS.Controllers
             if (documentControlMaintenance != null)
             {
                 // Management System (2026-11-19): the Document Control of the document's system (QA for QMS, SHE for K3L)
-                IList<UserPosition> userPositions = Services.DocumentAccessService
-                    .DocumentControlUsernamesFor(db, documentControlMaintenance.DOCUMENT_TRANSACTION_ID)
-                    .Select(u => new UserPosition { USERNAME = u }).ToList();
-                if (userPositions.Count > 0)
+                List<User> recipients = Services.NotificationRecipientService.ForDocumentControl(db, documentControlMaintenance.DOCUMENT_TRANSACTION_ID);
+                if (recipients.Count > 0)
                 {
                     string dateString = documentControlMaintenance.DOCUMENT_DATE?.ToString("dd MMM yyyy", CultureInfo.InvariantCulture) ?? "-";
-
-                    List<string> toAddresses = new List<string>();
-                    List<string> toUsernames = new List<string>();
-
-                    foreach (UserPosition userPosition in userPositions)
-                    {
-                        User user = UserRepo.Instance.GetByKey(new User { USERNAME = userPosition.USERNAME }, db);
-                        if (user != null)
-                        {
-                            toAddresses.Add(user.EMAIL);
-                            toUsernames.Add(user.USERNAME);
-                        }
-                    }
-
-                    toAddresses = toAddresses.Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
-                    toUsernames = toUsernames.Distinct().ToList();
 
                     User creator = UserRepo.Instance.GetByKey(new User { USERNAME = documentControlMaintenance.CREATED_BY }, db);
 
@@ -480,11 +464,11 @@ namespace DMS.Controllers
                         .Replace("{DOCUMENT_CODE}", documentControlMaintenance.DOCUMENT_CODE);
 
                     if (NotificationSettingRepo.Instance.IsEmailEnabled("P4D_APPROVAL_REQUEST", db))
-                        backgroundJobClient.Enqueue(() => EmailService.SendEmailAsync(toAddresses, subject, title, body, buttonLink));
+                        EnqueueEmails(recipients, subject, title, body, buttonLink);
 
                     IList<MSystem> notificationTemplate = MSystemRepo.Instance.Search(new MSystem { SYSTEM_TYPE = "P4D_APPROVAL_REQUEST_NOTIFICATION" }, db, null, null);
 
-                    foreach(string toUsername in toUsernames)
+                    foreach (string toUsername in recipients.Select(x => x.USERNAME))
                     {
                         Notification notification = new Notification
                         {
@@ -519,6 +503,14 @@ namespace DMS.Controllers
             if (p4d == null)
             {
                 return;
+            }
+
+            // the markups QMS made on the document go with the reason (2026-12-10)
+            if (mode == "reject")
+            {
+                int marks = MarkupCount(documentCtrlId, out int pages);
+                if (marks > 0)
+                    remark = (string.IsNullOrWhiteSpace(remark) ? "" : remark.Trim() + " ") + $"({marks} markup{(marks == 1 ? "" : "s")} on {pages} page{(pages == 1 ? "" : "s")} - open the document in DCS to see them)";
             }
 
             DocumentMaintenance sourceDocument = p4d.DOCUMENT_TRANSACTION_ID == null ? null : documentMaintenanceRepo
@@ -567,12 +559,7 @@ namespace DMS.Controllers
             string classification = string.IsNullOrEmpty(p4d.CLASSIFIED_VAL) ? "-" : p4d.CLASSIFIED + " - " + p4d.CLASSIFIED_VAL;
             string flowHtml = BuildP4DFlowHtml(mode, registrant?.FULL_NAME ?? p4d.CREATED_BY, p4d.CREATED_DT, actorName);
 
-            List<User> recipients = new[] { p4d.CREATED_BY, sourceDocument?.CREATED_BY }
-                .Where(x => !string.IsNullOrEmpty(x))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Select(x => UserRepo.Instance.GetByKey(new User { USERNAME = x }, db))
-                .Where(x => x != null)
-                .ToList();
+            List<User> recipients = Services.NotificationRecipientService.ForUsernames(db, p4d.CREATED_BY, sourceDocument?.CREATED_BY);
 
             IList<MSystem> emailTemplate = MSystemRepo.Instance.Search(new MSystem { SYSTEM_TYPE = "P4D_APPROVE_REJECT_EMAIL_TEMPLATE" }, db, null, null);
             IList<MSystem> notificationTemplate = MSystemRepo.Instance.Search(new MSystem { SYSTEM_TYPE = "P4D_APPROVE_REJECT_NOTIFICATION" }, db, null, null);
@@ -587,7 +574,7 @@ namespace DMS.Controllers
 
             foreach (User user in recipients)
             {
-                if (emailEnabled && !string.IsNullOrEmpty(user.EMAIL))
+                if (emailEnabled && user.CAN_EMAIL)
                 {
                     List<string> toAddresses = new List<string> { user.EMAIL };
                     string body = emailTemplate.Where(x => x.SYSTEM_CODE == "BODY").First().SYSTEM_VALUE
@@ -612,11 +599,17 @@ namespace DMS.Controllers
                     backgroundJobClient.Enqueue(() => EmailService.SendEmailAsync(toAddresses, subject, title, body, buttonLink));
                 }
 
+                string notificationText = notificationTemplate.Where(x => x.SYSTEM_CODE == "TEXT").First().SYSTEM_VALUE
+                    .Replace("{DOCUMENT_CODE}", p4d.DOCUMENT_CODE)
+                    .Replace("{JUDGEMENT}", judgement);
+                if (mode == "reject")
+                {
+                    notificationText = WithRejectReason(notificationText, remark);
+                }
+
                 Notification notification = new Notification
                 {
-                    NOTIFICATION_TEXT = notificationTemplate.Where(x => x.SYSTEM_CODE == "TEXT").First().SYSTEM_VALUE
-                    .Replace("{DOCUMENT_CODE}", p4d.DOCUMENT_CODE)
-                    .Replace("{JUDGEMENT}", judgement),
+                    NOTIFICATION_TEXT = notificationText,
                     NOTIFICATION_TITLE = notificationTemplate.Where(x => x.SYSTEM_CODE == "TITLE").First().SYSTEM_VALUE
                     .Replace("{DOCUMENT_CODE}", p4d.DOCUMENT_CODE),
                     NOTIFICATION_URL = notificationTemplate.Where(x => x.SYSTEM_CODE == "URL").First().SYSTEM_VALUE
@@ -689,6 +682,24 @@ namespace DMS.Controllers
 
         private static string EncodeHtml(string value) => System.Net.WebUtility.HtmlEncode(value ?? "-");
 
+        // TB_R_NOTIFICATION.NOTIFICATION_TEXT holds 255 characters: the reason is shortened to fit
+        // (the whole reason stays on the Document Registration grid). The text is shown as HTML.
+        private const int NotificationTextMax = 255;
+        private static string WithRejectReason(string text, string remark)
+        {
+            string reason = Services.TemplateMarkerService.CleanText(remark);
+            if (string.IsNullOrEmpty(reason)) return text;
+
+            string Build(string r, bool cut) => text + "<br>Alasan: " + System.Net.WebUtility.HtmlEncode(r) + (cut ? "..." : "");
+            if (Build(reason, false).Length <= NotificationTextMax) return Build(reason, false);
+            for (int n = reason.Length - 1; n > 0; n--)
+            {
+                string shortText = Build(reason.Substring(0, n).TrimEnd(), true);
+                if (shortText.Length <= NotificationTextMax) return shortText;
+            }
+            return text;
+        }
+
         public void SendDistributionEmail(int documentTransactionId, string loginUsername, string scheme, string hostString, string pathBase)
         {
             DocumentMaintenance documentMaintenance = documentMaintenanceRepo.Search(new DocumentMaintenance { DOCUMENT_TRANSACTION_ID = documentTransactionId }, null, db, 1, 1).FirstOrDefault();
@@ -709,62 +720,19 @@ namespace DMS.Controllers
                         new DocumentDistribution { DOCUMENT_TRANSACTION_ID = documentTransactionId }, db, null, null);
                     if (documentDistributions.Count > 0)
                     {
-                        List<string> alreadySentUsername = new List<string>();
-                        List<string> alreadySentAddresses = new List<string>();
+                        // users of the division itself are told once, however many of its departments receive the document
+                        HashSet<string> alreadySent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                         foreach (DocumentDistribution documentDistribution in documentDistributions)
                         {
-                            List<string> toAddresses = new List<string>();
-                            List<string> toUsername = new List<string>();
+                            List<User> divisionUsers = Services.NotificationRecipientService.ForDistributionDivision(db, documentDistribution.DIVISION)
+                                .Where(x => alreadySent.Add(x.USERNAME)).ToList();
+                            List<User> departmentUsers = Services.NotificationRecipientService.ForDistributionDepartment(db, int.Parse(documentDistribution.DEPARTMENT_ID));
 
-                            IList<UserPosition> userPositions = UserRepo.Instance.SearchPosition(new UserPosition { DIVISION = documentDistribution.DIVISION }, db, null, null)
-                                .Where(x => x.DEPARTMENT_ID == null).ToList();
-                            if (userPositions.Count > 0)
+                            foreach (List<User> recipients in new[] { divisionUsers, departmentUsers }.Where(x => x.Count > 0))
                             {
-                                foreach (UserPosition userPosition in userPositions)
-                                {
-                                    User user = UserRepo.Instance.GetByKey(new User { USERNAME = userPosition.USERNAME }, db);
-                                    if (user != null)
-                                    {
-                                        toAddresses.Add(user.EMAIL);
-                                        toUsername.Add(user.USERNAME);
-                                    }
-                                }
-
-                                toAddresses = toAddresses.Distinct().ToList();
-                                toUsername = toUsername.Distinct().ToList();
-
-                                toAddresses.RemoveAll(item => alreadySentAddresses.Contains(item));
-                                toUsername.RemoveAll(item => alreadySentUsername.Contains(item));
-
-                                alreadySentAddresses.AddRange(toAddresses);
-                                alreadySentUsername.AddRange(toUsername);
-
-                                distributionEmail(emailTemplate, documentControlMaintenance, toAddresses, documentDistribution, dateString, scheme, hostString, pathBase);
-                                distributionNotif(notificationTemplate, documentControlMaintenance, toUsername, loginUsername);
-                            }
-
-                            toAddresses.Clear();
-                            toUsername.Clear();
-
-                            userPositions = UserRepo.Instance.SearchPosition(new UserPosition { DEPARTMENT_ID = int.Parse(documentDistribution.DEPARTMENT_ID) }, db, null, null);
-                            if (userPositions.Count > 0)
-                            {
-                                foreach (UserPosition userPosition in userPositions)
-                                {
-                                    User user = UserRepo.Instance.GetByKey(new User { USERNAME = userPosition.USERNAME }, db);
-                                    if (user != null)
-                                    {
-                                        toAddresses.Add(user.EMAIL);
-                                        toUsername.Add(user.USERNAME);
-                                    }
-                                }
-
-                                toAddresses = toAddresses.Distinct().ToList();
-                                toUsername = toUsername.Distinct().ToList();
-
-                                distributionEmail(emailTemplate, documentControlMaintenance, toAddresses, documentDistribution, dateString, scheme, hostString, pathBase);
-                                distributionNotif(notificationTemplate, documentControlMaintenance, toUsername, loginUsername);
+                                distributionEmail(emailTemplate, documentControlMaintenance, recipients, documentDistribution, dateString, scheme, hostString, pathBase);
+                                distributionNotif(notificationTemplate, documentControlMaintenance, recipients.Select(x => x.USERNAME).ToList(), loginUsername);
                             }
                         }
                     }
@@ -773,7 +741,7 @@ namespace DMS.Controllers
         }
 
         public void distributionEmail(IList<MSystem> emailTemplate,
-            DocumentControlMaintenance documentControlMaintenance, List<string> toAddresses,
+            DocumentControlMaintenance documentControlMaintenance, List<User> recipients,
             DocumentDistribution documentDistribution, string dateString, string scheme, string hostString, string pathBase)
         {
             User creator = UserRepo.Instance.GetByKey(new User { USERNAME = documentControlMaintenance.CREATED_BY }, db);
@@ -787,14 +755,24 @@ namespace DMS.Controllers
                 .Replace("{DOCUMENT_NAME}", documentControlMaintenance.DOCUMENT_NAME)
                 .Replace("{DOCUMENT_DATE}", dateString)
                 .Replace("{REVISION}", documentControlMaintenance.REVISION.ToString())
-                .Replace("{CREATOR}", creator.FULL_NAME)
+                .Replace("{CREATOR}", creator?.FULL_NAME ?? documentControlMaintenance.CREATED_BY)
                 .Replace("{CREATOR_DIVISION}", documentControlMaintenance.DIVISION + " - " + documentControlMaintenance.DIVISION_NAME)
                 .Replace("{CREATOR_DEPARTMENT}", documentControlMaintenance.DEPARTMENT_CODE + " - " + documentControlMaintenance.DEPARTMENT_NAME);
             string buttonLink = $"{scheme}://{hostString}{pathBase}" + emailTemplate.Where(x => x.SYSTEM_CODE == "BUTTON_LINK").First().SYSTEM_VALUE
                 .Replace("{DOCUMENT_CODE}", documentControlMaintenance.DOCUMENT_CODE);
 
             if (NotificationSettingRepo.Instance.IsEmailEnabled("DISTRIBUTION", db))
+                EnqueueEmails(recipients, subject, title, body, buttonLink);
+        }
+
+        // One email per person: a failing address does not hold back the others.
+        private void EnqueueEmails(List<User> recipients, string subject, string title, string body, string buttonLink)
+        {
+            foreach (User user in recipients.Where(x => x.CAN_EMAIL))
+            {
+                List<string> toAddresses = new List<string> { user.EMAIL };
                 backgroundJobClient.Enqueue(() => EmailService.SendEmailAsync(toAddresses, subject, title, body, buttonLink));
+            }
         }
 
         public void distributionNotif(IList<MSystem> notificationTemplate, DocumentControlMaintenance documentControlMaintenance,
@@ -905,7 +883,17 @@ namespace DMS.Controllers
 
             try
             {
+                // the receive note (optional) is not the reject reason: Receive does not send REMARKS to the SP
+                string receiveNote = "Y".Equals(data.IS_APPROVED) ? TemplateMarkerService.CleanText(data.REMARKS) : null;
+                if (receiveNote != null && receiveNote.Length > 200) receiveNote = receiveNote.Substring(0, 200);
                 result = P4DMaintenanceRepo.ApproveReject(data, GetLoginUsername(), db);
+                // Receive dialog (2026-11-26): who received the hardcopy, when, and the note
+                if (result.status && "Y".Equals(data.IS_APPROVED) && data.DOCUMENT_CTRL_ID != null)
+                {
+                    OrgChangeService.Execute(db,
+                        "UPDATE dbo.TB_R_CTRL_DOCUMENT SET RECEIVED_BY = @u, RECEIVED_DT = GETDATE(), RECEIVE_NOTE = @n WHERE DOCUMENT_CTRL_ID = @id",
+                        ("@u", GetLoginUsername()), ("@n", string.IsNullOrEmpty(receiveNote) ? DBNull.Value : receiveNote), ("@id", data.DOCUMENT_CTRL_ID));
+                }
                 // Receive (Y) maupun Reject (N) dikabari ke pendaftar (request Hendra 2026-11-05)
                 if (result.status && data.DOCUMENT_CTRL_ID != null)
                 {
@@ -936,6 +924,12 @@ namespace DMS.Controllers
             try
             {
                 result = P4DMaintenanceRepo.UnReceive(data, GetLoginUsername(), db);
+                if (result.status && data.DOCUMENT_CTRL_ID != null)
+                {
+                    OrgChangeService.Execute(db,
+                        "UPDATE dbo.TB_R_CTRL_DOCUMENT SET RECEIVED_BY = NULL, RECEIVED_DT = NULL, RECEIVE_NOTE = NULL WHERE DOCUMENT_CTRL_ID = @id",
+                        ("@id", data.DOCUMENT_CTRL_ID));
+                }
                 return Json(result);
             }
             catch (Exception ex)
@@ -1018,6 +1012,11 @@ namespace DMS.Controllers
                     : StampLayoutService.Categories(db).FirstOrDefault(c => c.DOCUMENT_ID == document.DOCUMENT_ID);
                 List<StampLayoutService.Position> own = StampLayoutService.LoadDocument(db, id, revision);
                 List<StampLayoutService.HistoryItem> history = StampLayoutService.History(db, id);
+                List<StampLayoutService.Position> categoryPositions = StampLayoutService.Effective(db, document.DOCUMENT_ID);
+                // Positions fixed before the QR code existed (2026-11-27) have no QR row: the category's fills the gap.
+                if (own.Count > 0)
+                    own = own.Concat(categoryPositions.Where(c => !own.Any(o => o.PAGE_NO == null
+                        && o.STAMP_TYPE == c.STAMP_TYPE && o.ORIENTATION == c.ORIENTATION))).ToList();
 
                 return Json(new
                 {
@@ -1028,7 +1027,7 @@ namespace DMS.Controllers
                     revision,
                     categoryName = category == null ? "Global" : category.DOCUMENT_CODE + " - " + category.DOCUMENT_NAME,
                     categoryHasOwn = category?.HAS_CUSTOM == true,
-                    categoryPositions = StampLayoutService.Effective(db, document.DOCUMENT_ID),
+                    categoryPositions,
                     documentPositions = own.Count == 0 ? null : own,
                     documentSource = own.Count == 0 ? null : StampLayoutService.LoadDocumentSource(db, id, revision),
                     inheritedFrom = history.FirstOrDefault(h => h.ACTION == StampLayoutService.ActionInherit)?.REASON,
@@ -1283,6 +1282,290 @@ namespace DMS.Controllers
                 }
 
                 return Json(new { status = true, message = "Data Saved Successfully" });
+            }
+            catch (Exception ex)
+            {
+                return Json(new { status = false, message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// Receive / Accept / Reject dialog (2026-11-26): who registered the hardcopy and when, and
+        /// who received it with their note.
+        /// </summary>
+        public JsonResult ProcessInfo(int id)
+        {
+            try
+            {
+                var row = OrgChangeService.Query(db,
+                    "SELECT C.CREATED_DT, C.RECEIVED_DT, C.RECEIVE_NOTE, C.REMARKS, C.STATUS, C.REJECTED_DT, " +
+                    " COALESCE(CU.FULL_NAME, C.CREATED_BY) AS REGISTERED_BY, COALESCE(RU.FULL_NAME, C.RECEIVED_BY) AS RECEIVED_BY, " +
+                    " COALESCE(JU.FULL_NAME, C.REJECTED_BY) AS REJECTED_BY " +
+                    "FROM dbo.TB_R_CTRL_DOCUMENT C " +
+                    "LEFT JOIN dbo.TB_M_USER CU ON CU.USERNAME = C.CREATED_BY " +
+                    "LEFT JOIN dbo.TB_M_USER RU ON RU.USERNAME = C.RECEIVED_BY " +
+                    "LEFT JOIN dbo.TB_M_USER JU ON JU.USERNAME = C.REJECTED_BY " +
+                    "WHERE C.DOCUMENT_CTRL_ID = @id", ("@id", id)).FirstOrDefault();
+                if (row == null) return Json(new { status = false, message = "The registration was not found." });
+                return Json(new
+                {
+                    status = true,
+                    registeredBy = row["REGISTERED_BY"],
+                    registeredAt = row["CREATED_DT"],
+                    receivedBy = row["RECEIVED_BY"],
+                    receivedAt = row["RECEIVED_DT"],
+                    receiveNote = row["RECEIVE_NOTE"],
+                    // the rejection card on the grid (2026-12-09)
+                    rejectReason = "3".Equals(row["STATUS"] as string) ? row["REMARKS"] : null,
+                    rejectedBy = "3".Equals(row["STATUS"] as string) ? row["REJECTED_BY"] : null,
+                    rejectedAt = "3".Equals(row["STATUS"] as string) ? row["REJECTED_DT"] : null,
+                    // QMS markup (2026-12-10)
+                    markupCount = MarkupCount(id, out int markupPages),
+                    markupPages,
+                    canMarkup = MarkupAccess(id).CanEdit,
+                });
+            }
+            catch (Exception ex)
+            {
+                return Json(new { status = false, message = ex.Message });
+            }
+        }
+
+        // ---------- QMS markup on a registration (2026-12-10, Hendra) ----------
+        // Document Control marks the registered document up in the DCS viewer while checking it
+        // (Draft / Checking). The registrant sees the marks when the registration is rejected, and
+        // they stay with the revision in the history. The PDF itself is never changed.
+        static readonly HashSet<string> MarkupKinds = new(StringComparer.Ordinal) { "PEN", "HIGHLIGHT", "BOX", "NOTE" };
+        const int MarkupDataMax = 200000, MarkupNoteMax = 500;
+
+        sealed class MarkupRights { public bool Found, CanView, CanEdit; public int? TransactionId; }
+
+        MarkupRights MarkupAccess(int ctrlId)
+        {
+            var rights = new MarkupRights();
+            string login = GetLoginUsername();
+            if (login == null) return rights;
+
+            var row = OrgChangeService.Query(db,
+                "SELECT C.STATUS, C.DEPARTMENT_ID, C.CREATED_BY, C.DOCUMENT_TRANSACTION_ID, " +
+                " COALESCE(D.DOCUMENT_CREATOR, H.DOCUMENT_CREATOR) AS DOCUMENT_CREATOR " +
+                "FROM dbo.TB_R_CTRL_DOCUMENT C " +
+                "LEFT JOIN dbo.TB_R_DOCUMENT D ON D.DOCUMENT_TRANSACTION_ID = C.DOCUMENT_TRANSACTION_ID " +
+                "OUTER APPLY (SELECT TOP 1 DOCUMENT_CREATOR FROM dbo.TB_R_DOCUMENT_HISTORY X WHERE X.DOCUMENT_TRANSACTION_ID = C.DOCUMENT_TRANSACTION_ID) H " +
+                "WHERE C.DOCUMENT_CTRL_ID = @id", ("@id", ctrlId)).FirstOrDefault();
+            if (row == null) return rights;
+
+            string status = (row["STATUS"] as string)?.Trim();
+            bool documentControl = GetDocumentAccessControl() == true;
+            bool sameDepartment = row["DEPARTMENT_ID"] is int dept && dept == GetLoginDepartmentId();
+            bool own = string.Equals(row["CREATED_BY"] as string, login, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(row["DOCUMENT_CREATOR"] as string, login, StringComparison.OrdinalIgnoreCase);
+
+            rights.Found = true;
+            rights.TransactionId = row["DOCUMENT_TRANSACTION_ID"] as int?;
+            rights.CanView = documentControl || sameDepartment || own;
+            rights.CanEdit = documentControl && (status == "0" || status == "1") && DenyWithoutFunction("P4D-REJECT") == null;
+            return rights;
+        }
+
+        // Document Preparation (2026-12-10): the registration of a revision, for the rejection card on
+        // its Registration Status - the registrant usually looks there, not in Document Registration.
+        [HttpPost]
+        public JsonResult RegistrationInfo(int documentTransactionId)
+        {
+            try
+            {
+                var ctrl = OrgChangeService.Query(db,
+                    "SELECT TOP 1 C.DOCUMENT_CTRL_ID, C.STATUS, C.REMARKS, ISNULL(C.REJECTED_DT, C.CHANGED_DT) AS REJECTED_DT, " +
+                    " COALESCE(U.FULL_NAME, C.REJECTED_BY, C.CHANGED_BY) AS REJECTED_BY " +
+                    "FROM dbo.TB_R_CTRL_DOCUMENT C LEFT JOIN dbo.TB_M_USER U ON U.USERNAME = ISNULL(C.REJECTED_BY, C.CHANGED_BY) " +
+                    "WHERE C.DOCUMENT_TRANSACTION_ID = @t AND ISNULL(C.DELETE_FLAG, 0) = 0 AND ISNULL(C.OPERATION_TYPE, 1) = 1 AND C.STATUS <> '4' " +
+                    "ORDER BY C.DOCUMENT_CTRL_ID DESC", ("@t", documentTransactionId)).FirstOrDefault();
+                if (ctrl == null) return Json(new { status = false, message = "This document has not been registered in Document Registration." });
+
+                int ctrlId = (int)ctrl["DOCUMENT_CTRL_ID"];
+                if (!MarkupAccess(ctrlId).CanView) return Json(new { status = false, message = "You are not authorized to see this registration." });
+
+                bool rejected = "3".Equals((ctrl["STATUS"] as string)?.Trim());
+                return Json(new
+                {
+                    status = true,
+                    ctrlId,
+                    rejectReason = rejected ? ctrl["REMARKS"] : null,
+                    rejectedBy = rejected ? ctrl["REJECTED_BY"] : null,
+                    rejectedAt = rejected ? ctrl["REJECTED_DT"] : null,
+                    markupCount = MarkupCount(ctrlId, out _),
+                });
+            }
+            catch (Exception ex)
+            {
+                return Json(new { status = false, message = ex.Message });
+            }
+        }
+
+        int MarkupCount(int ctrlId, out int pages)
+        {
+            var row = OrgChangeService.Query(db,
+                "SELECT COUNT(*) AS N, COUNT(DISTINCT PAGE_NO) AS P FROM dbo.TB_R_P4D_MARKUP WHERE DOCUMENT_CTRL_ID = @id AND DELETE_FLAG = 0",
+                ("@id", ctrlId)).FirstOrDefault();
+            pages = row?["P"] is int p ? p : 0;
+            return row?["N"] is int n ? n : 0;
+        }
+
+        public JsonResult GetMarkup(int ctrlId)
+        {
+            try
+            {
+                MarkupRights rights = MarkupAccess(ctrlId);
+                if (!rights.Found || !rights.CanView) return Json(new { status = false, message = "You are not authorized to see the markup of this document." });
+
+                string login = GetLoginUsername();
+                var marks = OrgChangeService.Query(db,
+                    "SELECT M.MARK_ID, M.PAGE_NO, M.KIND, M.COLOR, M.DATA, M.NOTE_TEXT, M.CREATED_BY, M.CREATED_DT, " +
+                    " COALESCE(U.FULL_NAME, M.CREATED_BY) AS CREATED_NAME " +
+                    "FROM dbo.TB_R_P4D_MARKUP M LEFT JOIN dbo.TB_M_USER U ON U.USERNAME = M.CREATED_BY " +
+                    "WHERE M.DOCUMENT_CTRL_ID = @id AND M.DELETE_FLAG = 0 ORDER BY M.PAGE_NO, M.MARK_ID", ("@id", ctrlId))
+                    .Select(r => new
+                    {
+                        id = r["MARK_ID"],
+                        page = r["PAGE_NO"],
+                        kind = r["KIND"],
+                        color = r["COLOR"],
+                        data = r["DATA"],
+                        note = r["NOTE_TEXT"],
+                        by = r["CREATED_NAME"],
+                        at = r["CREATED_DT"],
+                        mine = string.Equals(r["CREATED_BY"] as string, login, StringComparison.OrdinalIgnoreCase),
+                    }).ToList();
+                return Json(new { status = true, canEdit = rights.CanEdit, marks });
+            }
+            catch (Exception ex)
+            {
+                return Json(new { status = false, message = ex.Message });
+            }
+        }
+
+        [HttpPost]
+        public JsonResult AddMark(int ctrlId, int page, string kind, string color, string data, string note)
+        {
+            try
+            {
+                MarkupRights rights = MarkupAccess(ctrlId);
+                if (!rights.CanEdit) return Json(new { status = false, message = "Markup is only possible while Document Control checks the registration (Draft or Checking)." });
+
+                kind = (kind ?? "").Trim().ToUpperInvariant();
+                note = TemplateMarkerService.CleanText(note);
+                if (!MarkupKinds.Contains(kind)) return Json(new { status = false, message = "Unknown markup type." });
+                if (page < 1 || page > 5000) return Json(new { status = false, message = "Invalid page." });
+                if (color == null || !System.Text.RegularExpressions.Regex.IsMatch(color, "^#[0-9A-Fa-f]{6}$")) return Json(new { status = false, message = "Invalid colour." });
+                if (string.IsNullOrEmpty(data) || data.Length > MarkupDataMax) return Json(new { status = false, message = "The markup is empty or too large." });
+                if (kind == "NOTE" && string.IsNullOrEmpty(note)) return Json(new { status = false, message = "Write the note first." });
+                if (note != null && note.Length > MarkupNoteMax) return Json(new { status = false, message = $"A note can be at most {MarkupNoteMax} characters." });
+
+                // only numbers between 0 and 1 (positions on the page)
+                using (var json = System.Text.Json.JsonDocument.Parse(data))
+                {
+                    if (json.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array || json.RootElement.GetArrayLength() == 0)
+                        return Json(new { status = false, message = "Invalid markup." });
+                    foreach (var point in json.RootElement.EnumerateArray())
+                    {
+                        if (point.ValueKind != System.Text.Json.JsonValueKind.Array || point.GetArrayLength() != 2) return Json(new { status = false, message = "Invalid markup." });
+                        foreach (var v in point.EnumerateArray())
+                            if (v.ValueKind != System.Text.Json.JsonValueKind.Number || v.GetDouble() < -0.05 || v.GetDouble() > 1.05) return Json(new { status = false, message = "Invalid markup." });
+                    }
+                }
+
+                var inserted = OrgChangeService.Query(db,
+                    "INSERT INTO dbo.TB_R_P4D_MARKUP (DOCUMENT_CTRL_ID, DOCUMENT_TRANSACTION_ID, PAGE_NO, KIND, COLOR, DATA, NOTE_TEXT, CREATED_BY, CREATED_DT) " +
+                    "OUTPUT INSERTED.MARK_ID, INSERTED.CREATED_DT VALUES (@c, @t, @p, @k, @col, @d, @n, @u, GETDATE())",
+                    ("@c", ctrlId), ("@t", (object)rights.TransactionId ?? DBNull.Value), ("@p", page), ("@k", kind), ("@col", color.ToUpperInvariant()),
+                    ("@d", data), ("@n", (object)note ?? DBNull.Value), ("@u", GetLoginUsername())).First();
+                User me = UserRepo.Instance.GetByKey(new User { USERNAME = GetLoginUsername() }, db);
+                return Json(new { status = true, id = inserted["MARK_ID"], at = inserted["CREATED_DT"], by = me?.FULL_NAME ?? GetLoginUsername() });
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return Json(new { status = false, message = "Invalid markup." });
+            }
+            catch (Exception ex)
+            {
+                return Json(new { status = false, message = ex.Message });
+            }
+        }
+
+        [HttpPost]
+        public JsonResult DeleteMark(int markId)
+        {
+            try
+            {
+                var mark = OrgChangeService.Query(db, "SELECT DOCUMENT_CTRL_ID, CREATED_BY FROM dbo.TB_R_P4D_MARKUP WHERE MARK_ID = @id AND DELETE_FLAG = 0", ("@id", markId)).FirstOrDefault();
+                if (mark == null) return Json(new { status = false, message = "The markup was not found." });
+                if (!MarkupAccess((int)mark["DOCUMENT_CTRL_ID"]).CanEdit) return Json(new { status = false, message = "The markup can no longer be changed." });
+                if (!string.Equals(mark["CREATED_BY"] as string, GetLoginUsername(), StringComparison.OrdinalIgnoreCase))
+                    return Json(new { status = false, message = "You can only remove your own markup." });
+
+                OrgChangeService.Execute(db, "UPDATE dbo.TB_R_P4D_MARKUP SET DELETE_FLAG = 1, DELETED_BY = @u, DELETED_DT = GETDATE() WHERE MARK_ID = @id",
+                    ("@u", GetLoginUsername()), ("@id", markId));
+                return Json(new { status = true });
+            }
+            catch (Exception ex)
+            {
+                return Json(new { status = false, message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// Distribute Copies dialog (2026-11-26): every active department (grouped by division in
+        /// the page), the distributions of this document with their sent / accepted state, and the
+        /// departments the previous revision went to ("Same as Rev. n").
+        /// </summary>
+        public JsonResult DistributionPlan(int documentTransactionId)
+        {
+            try
+            {
+                var departments = OrgChangeService.Query(db,
+                    "SELECT D.DEPARTMENT_ID, D.DEPARTMENT_CODE, D.DEPARTMENT_NAME, D.DIVISION, V.DIVISION_NAME " +
+                    "FROM dbo.TB_M_DEPARTMENT D " +
+                    "LEFT JOIN dbo.TB_M_DIVISION V ON V.DIVISION_CODE = D.DIVISION AND ISNULL(V.DELETE_FLAG, 0) = 0 " +
+                    "WHERE ISNULL(D.DELETE_FLAG, 0) = 0 AND (D.VALID_TO IS NULL OR D.VALID_TO >= CAST(GETDATE() AS date)) " +
+                    "ORDER BY D.DIVISION, D.DEPARTMENT_CODE");
+
+                var distributions = OrgChangeService.Query(db,
+                    "SELECT A.DISTRIBUTION_ID, A.DEPARTMENT_ID, A.STATUS, A.DISTRIBUTION_DATE, " +
+                    " ISNULL(A.DEPARTMENT_CODE, C.DEPARTMENT_CODE) AS DEPARTMENT_CODE, ISNULL(A.DEPARTMENT_NAME, C.DEPARTMENT_NAME) AS DEPARTMENT_NAME, " +
+                    " ISNULL(A.DIVISION, C.DIVISION) AS DIVISION, ISNULL(A.DIVISION_NAME, V.DIVISION_NAME) AS DIVISION_NAME, " +
+                    " PH.CREATED_DT AS ACCEPTED_DT, COALESCE(PU.FULL_NAME, PH.CREATED_BY) AS ACCEPTED_BY " +
+                    "FROM dbo.TB_R_DOCUMENT_DISTRIBUTION A " +
+                    "LEFT JOIN dbo.TB_M_DEPARTMENT C ON C.DEPARTMENT_ID = A.DEPARTMENT_ID " +
+                    "LEFT JOIN dbo.TB_M_DIVISION V ON V.DIVISION_CODE = ISNULL(A.DIVISION, C.DIVISION) " +
+                    "OUTER APPLY (SELECT TOP 1 H.CREATED_DT, H.CREATED_BY FROM dbo.TB_R_PUBLISH_HISTORY H " +
+                    "   JOIN dbo.TB_R_CTRL_DOCUMENT PCT ON PCT.DOCUMENT_CTRL_ID = H.DOCUMENT_CTRL_ID " +
+                    "   WHERE PCT.DOCUMENT_TRANSACTION_ID = A.DOCUMENT_TRANSACTION_ID AND H.DEPARTMENT_ID = A.DEPARTMENT_ID " +
+                    "   ORDER BY H.CREATED_DT) PH " +
+                    "LEFT JOIN dbo.TB_M_USER PU ON PU.USERNAME = PH.CREATED_BY " +
+                    "WHERE A.DOCUMENT_TRANSACTION_ID = @id ORDER BY A.DISTRIBUTION_ID", ("@id", documentTransactionId));
+
+                // the latest earlier revision (same number, or the number it replaced) that was distributed
+                var previous = OrgChangeService.Query(db,
+                    "SELECT TOP 1 P.DOCUMENT_TRANSACTION_ID, P.REVISION, P.DOCUMENT_CODE " +
+                    "FROM dbo.TB_R_DOCUMENT T " +
+                    "JOIN dbo.TB_R_DOCUMENT P ON P.DOCUMENT_TRANSACTION_ID <> T.DOCUMENT_TRANSACTION_ID " +
+                    "  AND (P.DOCUMENT_CODE = T.DOCUMENT_CODE OR P.DOCUMENT_CODE = T.PREVIOUS_DOCUMENT_CODE) " +
+                    "  AND (P.DOCUMENT_CODE <> T.DOCUMENT_CODE OR P.REVISION < T.REVISION) " +
+                    "WHERE T.DOCUMENT_TRANSACTION_ID = @id " +
+                    "  AND EXISTS (SELECT 1 FROM dbo.TB_R_DOCUMENT_DISTRIBUTION X WHERE X.DOCUMENT_TRANSACTION_ID = P.DOCUMENT_TRANSACTION_ID) " +
+                    "ORDER BY CASE WHEN P.DOCUMENT_CODE = T.DOCUMENT_CODE THEN 0 ELSE 1 END, P.REVISION DESC, P.DOCUMENT_TRANSACTION_ID DESC",
+                    ("@id", documentTransactionId)).FirstOrDefault();
+                object previousInfo = null;
+                if (previous != null)
+                {
+                    var ids = OrgChangeService.Query(db,
+                        "SELECT DISTINCT DEPARTMENT_ID FROM dbo.TB_R_DOCUMENT_DISTRIBUTION WHERE DOCUMENT_TRANSACTION_ID = @p",
+                        ("@p", previous["DOCUMENT_TRANSACTION_ID"])).Select(r => Convert.ToInt32(r["DEPARTMENT_ID"])).ToList();
+                    previousInfo = new { code = previous["DOCUMENT_CODE"], revision = previous["REVISION"], departmentIds = ids };
+                }
+
+                return Json(new { status = true, departments, distributions, previous = previousInfo });
             }
             catch (Exception ex)
             {

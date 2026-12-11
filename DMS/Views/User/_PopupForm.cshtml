@@ -1,25 +1,37 @@
 <link rel="stylesheet" href="~/css/views/User/_PopupForm.css" asp-append-version="true" />
 
-<div class="modal fade" id="modalAddEdit" role="dialog" aria-labelledby="basicModal" aria-hidden="true" data-backdrop="static" data-keyboard="false">
-    <div class="modal-dialog modal-md">
+@*
+    New / Edit User (redesign 2026-11-26): one column - Account, Access (role + login type),
+    Organization (New User only: saved with the user), Password (temporary password + change at
+    first login; Reset Password for another user), Signature (only with the UPLOAD signing method).
+    Validation runs in the form; Username and Reg No are checked for duplicates while typing.
+    user.js: onAddPrepare / onEditPrepare / ufValidate / addEditData.
+*@
+<div class="modal fade" id="modalAddEdit" role="dialog" aria-labelledby="modal-title" aria-hidden="true" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog">
         <div class="modal-content adf-modal-content">
-            <!-- Modal Header -->
             <div class="adf-header">
-                <div class="adf-header-icon"><i class="fa fa-user-plus"></i></div>
+                <div class="adf-header-icon"><i class="fa fa-user-plus" id="ufHeaderIcon"></i></div>
                 <div>
                     <h4 class="adf-header-title" id="modal-title">New User</h4>
-                    <p class="adf-header-sub">Create a new user account and assign access role.</p>
+                    <p class="adf-header-sub" id="ufHeaderSub">Create an account, give it a role and a position.</p>
                 </div>
-                <button type="button" class="adf-close" data-dismiss="modal"><i class="fa fa-times"></i></button>
+                <button type="button" class="adf-close" data-dismiss="modal" aria-label="Close"><i class="fa fa-times"></i></button>
             </div>
 
-            <!-- Modal Body -->
+            <div class="uf-tabs" role="tablist" id="ufTabs">
+                <button type="button" class="uf-tab active" data-tab="0" role="tab"><span class="uf-tab-no">1</span> Account <span class="uf-tab-mark"></span></button>
+                <button type="button" class="uf-tab" data-tab="1" role="tab"><span class="uf-tab-no">2</span> <span id="ufTab1Label">Access &amp; Organization</span> <span class="uf-tab-mark"></span></button>
+                <button type="button" class="uf-tab" data-tab="2" id="ufTabSignature" role="tab"><span class="uf-tab-no">3</span> Signature <span class="uf-tab-mark"></span></button>
+            </div>
+
             <div class="modal-body">
-                <div class="uf-layout">
-                    <!-- Sidebar: Profile Photo -->
-                    <div class="uf-sidebar">
-                        <h5>Profile Photo</h5>
-                        <p>Upload a profile photo for this user.</p>
+                <div class="uf-main">
+                  <div class="uf-pane active" data-pane="0">
+                    @* ---------- photo ---------- *@
+                    @* Account tab: a small photo column beside the fields, so the tab needs no scrolling *@
+                    <div class="uf-account">
+                    <div class="uf-photo">
                         <div class="uf-avatar-wrap">
                             <div class="uf-avatar">
                                 <img id="ufAvatarImg" src="" alt="Profile photo preview" onerror="this.onerror=null; $(this).attr('src','').hide(); $('#ufAvatarPlaceholder').show();" />
@@ -27,15 +39,15 @@
                             </div>
                             <div class="uf-avatar-cam" id="ufAvatarCam" title="Upload photo"><i class="fa fa-camera"></i></div>
                         </div>
-                        <button type="button" class="dp-btn dp-btn-outline" id="ufUploadPhotoBtn"><i class="fa fa-upload"></i> Upload Photo</button>
-                        <div class="uf-hint">JPG, PNG (Max. 2MB)</div>
-                        <button type="button" class="uf-remove-photo" id="btn_delete_attachment">Remove photo</button>
-
-                        <!-- FILE_PATH (profile photo) upload - kept functionally identical to the
-                             pre-redesign markup (filestyle-wrapped input inside #inputContainer /
-                             #fileNameContainer) so _Javascript.cshtml's existing class/value toggling
-                             for the photo keeps working untouched; just visually hidden here since the
-                             sidebar's camera icon / "Upload Photo" button trigger it instead. -->
+                        <div class="uf-photo-text">
+                            <div class="uf-photo-title">Photo</div>
+                            <div class="uf-photo-hint">Optional<br />JPG/PNG, 2 MB</div>
+                            <div class="uf-photo-actions">
+                                <button type="button" class="uf-link" id="ufUploadPhotoBtn"><i class="fa fa-upload"></i> Upload</button>
+                                <button type="button" class="uf-link uf-link-danger" id="btn_delete_attachment">Remove</button>
+                            </div>
+                        </div>
+                        @* the profile photo input (FILE_PATH); the camera / Upload buttons open it *@
                         <div class="form-group has-feedback" id="inputContainer" style="display:none;">
                             <div id="fileNameContainer">
                                 <input type="file" class="filestyle" data-btnClass="btn-primary" id="filePath" accept=".jpg,.jpeg,.png">
@@ -43,142 +55,231 @@
                         </div>
                     </div>
 
-                    <!-- Main: form sections -->
-                    <div class="uf-main">
-                        <div class="uf-section">
-                            <div class="uf-section-title"><span class="uf-section-icon"><i class="fa fa-id-badge"></i></span> User Information</div>
-
-                            <div class="uf-row" style="margin-top:14px;">
-                                <div class="uf-field">
-                                    <label>Username <span class="text-red">*</span></label>
-                                    <div class="uf-input-group">
-                                        <i class="fa fa-user uf-leading"></i>
-                                        <input id="addEditUsername" type="text" placeholder="Enter username" oninput="removeWhiteSpace(this)" maxlength="50" />
-                                    </div>
+                    @* ---------- account ---------- *@
+                    <div class="uf-section uf-account-fields">
+                        <div class="uf-row">
+                            <div class="uf-field" data-field="username">
+                                <label for="addEditUsername">Username <span class="text-red">*</span></label>
+                                <div class="uf-input-group">
+                                    <i class="fa fa-user uf-leading"></i>
+                                    <input id="addEditUsername" type="text" placeholder="e.g. budi.santoso" oninput="removeWhiteSpace(this)" maxlength="50" autocomplete="off" />
                                 </div>
-                                <div class="uf-field">
-                                    <label>Reg No <span class="text-red">*</span></label>
-                                    <div class="uf-input-group">
-                                        <i class="fa fa-id-badge uf-leading"></i>
-                                        <input id="addEditRegNo" type="text" placeholder="Enter registration number" oninput="removeWhiteSpace(this)" maxlength="50" />
-                                    </div>
-                                </div>
+                                <div class="uf-error"></div>
                             </div>
-
-                            <div class="uf-row">
-                                <div class="uf-field">
-                                    <label>Full Name <span class="text-red">*</span></label>
-                                    <div class="uf-input-group">
-                                        <i class="fa fa-user uf-leading"></i>
-                                        <input id="addEditFullname" type="text" placeholder="Enter full name" oninput="removeWhiteSpace(this)" maxlength="255" />
-                                    </div>
+                            <div class="uf-field" data-field="regno">
+                                <label for="addEditRegNo">Reg No <span class="text-red">*</span></label>
+                                <div class="uf-input-group">
+                                    <i class="fa fa-id-badge uf-leading"></i>
+                                    <input id="addEditRegNo" type="text" placeholder="Employee ID" oninput="removeWhiteSpace(this)" maxlength="50" autocomplete="off" />
                                 </div>
-                            </div>
-
-                            <div class="uf-row">
-                                <div class="uf-field">
-                                    <label>Email <span class="text-red">*</span></label>
-                                    <div class="uf-input-group">
-                                        <i class="fa fa-envelope-o uf-leading"></i>
-                                        <input id="addEditEmail" type="text" placeholder="Enter email address" oninput="removeWhiteSpace(this)" maxlength="255" />
-                                    </div>
-                                </div>
-                                <div class="uf-field">
-                                    <label>Phone</label>
-                                    <div class="uf-input-group">
-                                        <i class="fa fa-phone uf-leading"></i>
-                                        <input id="addEditPhone" type="text" placeholder="Enter phone number (optional)" />
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="uf-row">
-                                <div class="uf-field">
-                                    <label>Role <span class="text-red">*</span></label>
-                                    <div class="uf-input-group">
-                                        <i class="fa fa-shield uf-leading" style="z-index:1;"></i>
-                                        <select class="form-control select2" id="addEditRoleId"></select>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <label class="uf-check" for="addEditAdUser">
-                                <input type="checkbox" id="addEditAdUser" />
-                                Login menggunakan akun Active Directory (domain)
-                            </label>
-                        </div>
-
-                        <div class="uf-divider"></div>
-
-                        <div class="uf-section">
-                            <div class="uf-section-title"><span class="uf-section-icon"><i class="fa fa-lock"></i></span> Password</div>
-                            <div class="uf-section-sub">Password is required if not using Active Directory.</div>
-
-                            <div class="uf-row" id="rowOldPassword">
-                                <div class="uf-field">
-                                    <label>Old Password <span class="text-red">*</span></label>
-                                    <div class="uf-input-group">
-                                        <i class="fa fa-lock uf-leading"></i>
-                                        <input id="addEditOldPassword" type="password" placeholder="Enter old password" />
-                                    </div>
-                                    <span id="spanOldPassword" class="text-red" style="font-size:11px;">*Keep it blank if you don't change the password</span>
-                                </div>
-                            </div>
-
-                            <div class="uf-row">
-                                <div class="uf-field" id="rowNewPassword">
-                                    <label id="labelNewPassword">Password <span class="text-red">*</span></label>
-                                    <div class="uf-input-group uf-has-trailing">
-                                        <i class="fa fa-lock uf-leading"></i>
-                                        <input id="addEditPassword" type="password" placeholder="Enter password" />
-                                        <i class="fa fa-eye uf-trailing uf-toggle-pw" data-target="#addEditPassword"></i>
-                                    </div>
-                                    <span id="spanEditPassword" class="text-red" style="font-size:11px;">*Keep it blank if you don't change the password</span>
-                                </div>
-                                <div class="uf-field" id="rowConfirmPassword">
-                                    <label>Confirm Password <span class="text-red">*</span></label>
-                                    <div class="uf-input-group uf-has-trailing">
-                                        <i class="fa fa-lock uf-leading"></i>
-                                        <input id="addEditConfirmPassword" type="password" placeholder="Confirm password" />
-                                        <i class="fa fa-eye uf-trailing uf-toggle-pw" data-target="#addEditConfirmPassword"></i>
-                                    </div>
-                                </div>
+                                <div class="uf-error"></div>
                             </div>
                         </div>
 
-                        <div class="uf-divider"></div>
-
-                        <div class="uf-section">
-                            <div class="uf-section-title"><span class="uf-section-icon"><i class="fa fa-pencil"></i></span> Signature</div>
-                            <div class="uf-section-sub">Upload user signature (optional). Stored separately from the profile photo, saved once you click Save User.</div>
-
-                            <div class="uf-dropzone" id="ufSignatureDropzone">
-                                <div class="uf-dropzone-left">
-                                    <img id="ufSignaturePreview" alt="Signature preview" style="display:none; max-height:40px; max-width:90px; object-fit:contain;" />
-                                    <i class="fa fa-cloud-upload" id="ufSignatureIcon"></i>
-                                    <div>
-                                        <div class="uf-dropzone-text"><span class="uf-browse" id="ufBrowseSignature">Click to browse</span> or drag &amp; drop file here</div>
-                                        <div class="uf-dropzone-hint">JPG, PNG (Max. 2MB)</div>
-                                        <div class="uf-dropzone-filename" id="ufSignatureFileName"></div>
-                                    </div>
+                        <div class="uf-row">
+                            <div class="uf-field" data-field="fullname">
+                                <label for="addEditFullname">Full Name <span class="text-red">*</span></label>
+                                <div class="uf-input-group">
+                                    <i class="fa fa-user uf-leading"></i>
+                                    <input id="addEditFullname" type="text" placeholder="Full name" maxlength="255" autocomplete="off" />
                                 </div>
-                                <div style="display:flex; gap:8px;">
-                                    <button type="button" class="dp-btn dp-btn-outline" id="ufChooseFileBtn"><i class="fa fa-folder-open-o"></i> Choose File</button>
-                                    <button type="button" class="dp-btn dp-btn-outline-danger" id="btn_delete_signature" style="display:none;"><i class="fa fa-trash-o"></i></button>
+                                <div class="uf-error"></div>
+                            </div>
+                            @* Name on Documents (2026-11-26): printed in the signature boxes of approval sheets *@
+                            <div class="uf-field" data-field="docname">
+                                <label for="addEditDocumentName">Name on Documents <span class="uf-optional">(optional)</span></label>
+                                <div class="uf-input-group">
+                                    <i class="fa fa-pencil uf-leading"></i>
+                                    <input id="addEditDocumentName" type="text" placeholder="Same as Full Name" maxlength="100" autocomplete="off" />
                                 </div>
-                                <input type="file" id="ufSignatureFile" accept=".jpg,.jpeg,.png" style="display:none;">
+                                <div class="uf-hint" id="ufDocNamePreview">Prints in signature boxes as: <b>-</b></div>
+                            </div>
+                        </div>
+
+                        <div class="uf-row">
+                            <div class="uf-field" data-field="email">
+                                <label for="addEditEmail">Email <span class="text-red">*</span></label>
+                                <div class="uf-input-group">
+                                    <i class="fa fa-envelope-o uf-leading"></i>
+                                    <input id="addEditEmail" type="text" placeholder="name@company.co.id" oninput="removeWhiteSpace(this)" maxlength="255" autocomplete="off" />
+                                </div>
+                                <div class="uf-error"></div>
+                            </div>
+                            <div class="uf-field" data-field="phone">
+                                <label for="addEditPhone">Phone <span class="uf-optional">(optional)</span></label>
+                                <div class="uf-input-group">
+                                    <i class="fa fa-phone uf-leading"></i>
+                                    <input id="addEditPhone" type="text" placeholder="e.g. 0812-3456-7890" maxlength="20" autocomplete="off" />
+                                </div>
+                                <div class="uf-error"></div>
                             </div>
                         </div>
                     </div>
+                    </div>
+
+                    @* ---------- password ---------- *@
+                    <div class="uf-section" id="ufPasswordSection">
+                        @* Sign-in (2026-11-27): the login type sits next to the password it decides *@
+                        <div class="uf-section-title uf-signin-head">
+                            <span class="uf-section-icon"><i class="fa fa-lock"></i></span> Sign-in
+                            <div class="uf-seg" role="radiogroup" aria-label="Login type">
+                                <button type="button" class="active" data-login="local" role="radio"><i class="fa fa-key"></i> Local password</button>
+                                <button type="button" data-login="ad" role="radio"><i class="fa fa-windows"></i> Active Directory</button>
+                            </div>
+                            <input type="checkbox" id="addEditAdUser" style="display:none;" />
+                        </div>
+
+                        <div class="uf-ad-note" id="ufAdNote" style="display:none;">
+                            <i class="fa fa-windows"></i> The user signs in with their domain (Active Directory) password. No DMS password is needed.
+                        </div>
+
+                        <label class="uf-check" id="ufResetWrap" for="ufResetToggle" style="display:none;">
+                            <input type="checkbox" id="ufResetToggle" /> Reset password <span class="uf-optional">- set a temporary password for this user</span>
+                        </label>
+
+                        <div class="uf-section-sub" id="ufSelfHint" style="display:none;">Leave blank to keep the current password.</div>
+
+                        <div class="uf-row" id="rowOldPassword">
+                            <div class="uf-field" data-field="oldpw">
+                                <label for="addEditOldPassword">Current Password <span class="text-red">*</span></label>
+                                <div class="uf-input-group">
+                                    <i class="fa fa-lock uf-leading"></i>
+                                    <input id="addEditOldPassword" type="password" placeholder="Current password" autocomplete="new-password" />
+                                </div>
+                                <div class="uf-error"></div>
+                            </div>
+                            <div class="uf-field"></div>
+                        </div>
+
+                        <div class="uf-row" id="ufPwRow">
+                            <div class="uf-field" id="rowNewPassword" data-field="pw">
+                                <label for="addEditPassword" id="labelNewPassword">Password <span class="text-red">*</span></label>
+                                <div class="uf-input-group uf-has-trailing">
+                                    <i class="fa fa-lock uf-leading"></i>
+                                    <input id="addEditPassword" type="password" placeholder="At least 8 characters" autocomplete="new-password" />
+                                    <i class="fa fa-eye uf-trailing uf-toggle-pw" data-target="#addEditPassword" title="Show password"></i>
+                                </div>
+                                <div class="uf-meter" id="ufPwMeter"><span></span></div>
+                                <div class="uf-error"></div>
+                            </div>
+                            <div class="uf-field" id="rowConfirmPassword" data-field="pw2">
+                                <label for="addEditConfirmPassword">Confirm Password <span class="text-red">*</span></label>
+                                <div class="uf-input-group uf-has-trailing">
+                                    <i class="fa fa-lock uf-leading"></i>
+                                    <input id="addEditConfirmPassword" type="password" placeholder="Type it again" autocomplete="new-password" />
+                                    <i class="fa fa-eye uf-trailing uf-toggle-pw" data-target="#addEditConfirmPassword" title="Show password"></i>
+                                </div>
+                                <div class="uf-error"></div>
+                            </div>
+                        </div>
+
+                        <div class="uf-pw-tools" id="ufPwTools">
+                            <button type="button" class="uf-link" id="ufGeneratePw"><i class="fa fa-magic"></i> Generate temporary password</button>
+                            <button type="button" class="uf-link" id="ufCopyPw" style="display:none;"><i class="fa fa-clipboard"></i> Copy login details</button>
+                            <label class="uf-check" for="ufMustChange">
+                                <input type="checkbox" id="ufMustChange" checked /> Ask the user to change it at first login
+                            </label>
+                        </div>
+                        <div class="uf-hint uf-pw-rule" id="ufPwRule">At least 8 characters, with letters and numbers.</div>
+                    </div>
+
+                  </div>
+                  <div class="uf-pane" data-pane="1">
+                    @* ---------- access ---------- *@
+                    <div class="uf-section">
+                        <div class="uf-section-title"><span class="uf-section-icon"><i class="fa fa-shield"></i></span> Access</div>
+
+                        <div class="uf-row">
+                            <div class="uf-field" data-field="role">
+                                <label for="addEditRoleId">Role <span class="text-red">*</span></label>
+                                <div class="uf-input-group">
+                                    <i class="fa fa-shield uf-leading" style="z-index:1;"></i>
+                                    <select class="form-control select2" id="addEditRoleId"></select>
+                                </div>
+                                <div class="uf-hint uf-role-desc" id="ufRoleDesc"></div>
+                                <div class="uf-error"></div>
+                            </div>
+                            <div class="uf-field"></div>
+                        </div>
+                    </div>
+
+                    @* ---------- organization (New User only) ---------- *@
+                    <div class="uf-section" id="ufOrgSection">
+                        <div class="uf-section-title"><span class="uf-section-icon"><i class="fa fa-sitemap"></i></span> Organization</div>
+                        <div class="uf-section-sub">Decides which documents the user sees and who approves them. Saved with the user.</div>
+
+                        <div class="uf-row">
+                            <div class="uf-field" data-field="position">
+                                <label for="ufPosition">Position <span class="text-red">*</span></label>
+                                <select class="form-control" id="ufPosition"></select>
+                                <div class="uf-error"></div>
+                            </div>
+                            <div class="uf-field" data-field="division" id="ufDivisionWrap">
+                                <label for="ufDivision">Division <span class="text-red uf-req">*</span></label>
+                                <select class="form-control" id="ufDivision"></select>
+                                <div class="uf-error"></div>
+                            </div>
+                            <div class="uf-field" data-field="divisions" id="ufDivisionMultiWrap" style="display:none;">
+                                <label for="ufDivisionMulti">Divisions <span class="text-red">*</span></label>
+                                <select class="form-control" id="ufDivisionMulti" multiple="multiple"></select>
+                                <div class="uf-error"></div>
+                            </div>
+                        </div>
+                        <div class="uf-row">
+                            <div class="uf-field" data-field="department">
+                                <label for="ufDepartment">Department <span class="text-red uf-req">*</span></label>
+                                <select class="form-control" id="ufDepartment"></select>
+                                <div class="uf-error"></div>
+                            </div>
+                            <div class="uf-field" data-field="section">
+                                <label for="ufSection">Section <span class="text-red uf-req">*</span></label>
+                                <select class="form-control" id="ufSection"></select>
+                                <div class="uf-error"></div>
+                            </div>
+                        </div>
+                        <div class="uf-row">
+                            <div class="uf-field">
+                                <label for="ufHandled">Departments Handled <span class="uf-optional">(document PIC only)</span></label>
+                                <select class="form-control" id="ufHandled" multiple="multiple"></select>
+                                <div class="uf-hint">Other departments this user prepares documents for. Leave empty for a normal user.</div>
+                            </div>
+                        </div>
+                    </div>
+
+                  </div>
+                  <div class="uf-pane" data-pane="2">
+                    @* ---------- signature (UPLOAD signing method only) ---------- *@
+                    <div class="uf-section" id="ufSignatureSection">
+                        <div class="uf-section-title"><span class="uf-section-icon"><i class="fa fa-pencil"></i></span> Signature <span class="uf-optional">(optional)</span></div>
+                        <div class="uf-section-sub">Used on approval sheets while Signature Settings is set to Upload. Saved with the user.</div>
+
+                        <div class="uf-dropzone" id="ufSignatureDropzone">
+                            <div class="uf-dropzone-left">
+                                <img id="ufSignaturePreview" alt="Signature preview" style="display:none; max-height:40px; max-width:90px; object-fit:contain;" />
+                                <i class="fa fa-cloud-upload" id="ufSignatureIcon"></i>
+                                <div>
+                                    <div class="uf-dropzone-text"><span class="uf-browse" id="ufBrowseSignature">Click to browse</span> a signature image</div>
+                                    <div class="uf-dropzone-hint">JPG or PNG, max. 2 MB</div>
+                                    <div class="uf-dropzone-filename" id="ufSignatureFileName"></div>
+                                </div>
+                            </div>
+                            <div style="display:flex; gap:8px;">
+                                <button type="button" class="dp-btn dp-btn-outline" id="ufChooseFileBtn"><i class="fa fa-folder-open-o"></i> Choose File</button>
+                                <button type="button" class="dp-btn dp-btn-outline-danger" id="btn_delete_signature" style="display:none;"><i class="fa fa-trash-o"></i></button>
+                            </div>
+                            <input type="file" id="ufSignatureFile" accept=".jpg,.jpeg,.png" style="display:none;">
+                        </div>
+                    </div>
+                  </div>
                 </div>
             </div>
 
-            <!-- Modal Footer -->
             <div class="modal-footer">
-                <div class="col-xs-12 text-right">
-                    <button type="button" class="btn dp-btn dp-btn-outline" id="btn_cancel" data-dismiss="modal"><i class="fa fa-times"></i> Cancel</button>
-                    <button type="button" class="btn dp-btn dp-btn-primary" id="btn_save"><i class="fa fa-save"></i> Save</button>
-                </div>
+                <div class="uf-foot-note" id="ufFootNote"><span class="text-red">*</span> Required</div>
+                <button type="button" class="btn dp-btn dp-btn-outline" id="btn_cancel" data-dismiss="modal">Cancel</button>
+                <button type="button" class="btn dp-btn dp-btn-outline" id="ufBack"><i class="fa fa-arrow-left"></i> Back</button>
+                <button type="button" class="btn dp-btn dp-btn-primary" id="ufNext">Next <i class="fa fa-arrow-right"></i></button>
+                <button type="button" class="btn dp-btn dp-btn-primary" id="btn_save"><i class="fa fa-check"></i> <span id="ufSaveText">Create User</span></button>
             </div>
         </div>
     </div>

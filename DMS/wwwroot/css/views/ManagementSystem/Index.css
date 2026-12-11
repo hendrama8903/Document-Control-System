@@ -89,3 +89,7 @@
 #modalMsForm .select2-dropdown { border-color: #D0D5DD; border-radius: 10px; overflow: hidden; box-shadow: 0 8px 24px rgba(16, 24, 40, .12); }
 /* the pattern select reads whole: a little more room than the example */
 .ms-pattern-row { grid-template-columns: 58px minmax(0, 1.15fr) minmax(0, 1fr); }
+
+/* an inactive system row (2026-11-21) */
+.ms-row-inactive td { color: #98A2B3; }
+

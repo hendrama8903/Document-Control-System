@@ -135,10 +135,7 @@ $(document).ready(function () {
             allowSelectAll: false
         },
         onSelectionChanged: function (e) {
-            if (e.selectedRowKeys.length > 1) {
-                e.component.selectRows(e.currentSelectedRowKeys, false);
-                return;
-            }
+            if (dmsKeepOneSelected(e)) return;
             updateActionButtons();
         },
         columns: [

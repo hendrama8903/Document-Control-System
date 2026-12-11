@@ -7,7 +7,7 @@ var ocActionId = null;
 
 var OC_HINTS = {
     RENAME: "One old code becomes one new code (or the same code with a new name). The new code must already be in the master.",
-    MERGE: "Two or more old units become one new unit. Add a row for every old code; all rows have the same new code.",
+    MERGE: "Old units join one unit (a new one, or one that continues, e.g. APP into INF). Add a row for every unit that joins; all rows have the same new code. Leave an empty row blank.",
     SPLIT: "One old unit is divided. Add a row for every new unit and mark the default owner of the documents; each department decides later which documents go where.",
     MOVE: "The unit keeps its code and moves to another division (department) or department (section). Choose the new parent.",
     DOWNGRADE: "A department becomes a section of another department. Choose the new section (add it in Section Master first).",
@@ -491,7 +491,7 @@ function showHistory(row) {
         if (!result || result.status !== true) { showErrorMesgGrowl((result && result.message) || "The history could not be loaded."); return; }
         $grid.dxDataGrid({
             dataSource: result.data, showBorders: true, columnAutoWidth: true, wordWrapEnabled: true,
-            noDataText: "No history.", paging: { pageSize: 15 }, pager: { visible: "auto", showInfo: true }, sorting: { mode: "none" },
+            noDataText: "No history.", paging: { pageSize: 10 }, pager: { visible: result.data.length > 10, showPageSizeSelector: true, allowedPageSizes: DMS_PAGE_SIZES, showInfo: true }, sorting: { mode: "none" },
             columns: [
                 { dataField: "at", caption: "Time", width: 140, cellTemplate: function (c, o) { c.text(moment(o.value).format("DD-MM-YYYY HH:mm")); } },
                 { dataField: "action", caption: "Action", width: 100 },
@@ -625,7 +625,7 @@ function showMoves(row) {
         if (!result || result.status !== true) { showErrorMesgGrowl((result && result.message) || "The move log could not be loaded."); return; }
         $grid.dxDataGrid({
             dataSource: result.data, showBorders: true, columnAutoWidth: true, wordWrapEnabled: true,
-            noDataText: "Nothing moved yet.", paging: { pageSize: 15 }, pager: { visible: "auto", showInfo: true },
+            noDataText: "Nothing moved yet.", paging: { pageSize: 10 }, pager: { visible: result.data.length > 10, showPageSizeSelector: true, allowedPageSizes: DMS_PAGE_SIZES, showInfo: true },
             searchPanel: { visible: result.data.length > 15, width: 220 }, sorting: { mode: "none" },
             columns: [
                 { dataField: "batch", caption: "Batch", width: 60, alignment: "center" },

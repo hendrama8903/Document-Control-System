@@ -59,6 +59,7 @@ BEGIN TRY
 	, @rev_DOCUMENT_TRANSACTION_ID int
 	, @rev_DOCUMENT_ID int
 	, @rev_REVISION int
+	, @rev_STEP int = 1
 	, @rev_STATUS varchar(1)
 	, @rev_PREVIOUS_CODE varchar(50)
 	, @OLD_DOCUMENT_CODE varchar(50)
@@ -66,7 +67,9 @@ BEGIN TRY
 	, @SYS_NUMBER varchar(10)
 	, @SYS_ACTIVE bit
 	, @SYS_PATTERN varchar(20)
+	, @SYS_TEMPLATE varchar(200)
 	, @rev_PARENT varchar(25)
+	, @CREATE_DENIED varchar(500)
 
 	EXEC sp_StartLog @PROCESS_ID OUTPUT, 'Document Maintenance', 'Insert', @LOCATION, @CREATED_BY
 
@@ -83,11 +86,13 @@ BEGIN TRY
 	-- when a system lists its creators, only they may create or revise its documents.
 	IF @DOCUMENT_TYPE = '02'
 		SELECT TOP 1 @SYS_CODE = MGMT_SYSTEM FROM TB_R_DOCUMENT
-		WHERE DOCUMENT_CODE = @DOCUMENT_CODE AND ISNULL(DELETE_FLAG, 0) = 0 ORDER BY REVISION DESC;
+		WHERE DOCUMENT_CODE = @DOCUMENT_CODE AND ISNULL(DELETE_FLAG, 0) = 0 ORDER BY REVISION DESC, DOCUMENT_TRANSACTION_ID DESC;
 	SET @SYS_CODE = ISNULL(NULLIF(@SYS_CODE, ''), ISNULL(NULLIF(@MGMT_SYSTEM, ''), 'QMS'));
 	SELECT @SYS_NUMBER = NULLIF(NUMBER_CODE, ''), @SYS_ACTIVE = IS_ACTIVE FROM TB_M_MGMT_SYSTEM WHERE MGMT_SYSTEM_CODE = @SYS_CODE;
 	-- how this system numbers this level (P2, 2026-11-20)
 	SET @SYS_PATTERN = dbo.fn_MgmtSystem_NumberPattern(@SYS_CODE, @LEVEL_CODE);
+	-- its template (P9, 2026-11-26): which parts the number needs ({PROCESS}, {PARENT}) comes from it
+	SET @SYS_TEMPLATE = dbo.fn_NumberFormat_Template(@SYS_CODE, @LEVEL_CODE);
 	IF @SYS_ACTIVE IS NULL
 	BEGIN
 		SET @RETURN_MSG = 'ERROR: Unknown management system ' + @SYS_CODE;
@@ -102,10 +107,11 @@ BEGIN TRY
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @CREATED_BY
 		RETURN 0;
 	END
-	IF EXISTS (SELECT 1 FROM TB_M_MGMT_SYSTEM_USER WHERE MGMT_SYSTEM_CODE = @SYS_CODE AND USER_ROLE = 'CREATOR')
-	   AND NOT EXISTS (SELECT 1 FROM TB_M_MGMT_SYSTEM_USER WHERE MGMT_SYSTEM_CODE = @SYS_CODE AND USER_ROLE = 'CREATOR' AND USERNAME = @CREATED_BY)
+	-- creating departments and named creators (P6, 2026-11-25)
+	SET @CREATE_DENIED = dbo.fn_MgmtSystem_CreateDenied(@CREATED_BY, @SYS_CODE);
+	IF @CREATE_DENIED IS NOT NULL
 	BEGIN
-		SET @RETURN_MSG = 'ERROR: Only the appointed creators may create or revise ' + @SYS_CODE + ' documents';
+		SET @RETURN_MSG = 'ERROR: ' + @CREATE_DENIED;
 		SET @RETURN_ID = 0;
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @CREATED_BY
 		RETURN 0;
@@ -164,8 +170,8 @@ BEGIN TRY
 			RETURN 0;
 		END
 
-		-- the process code is part of the number only where the system's pattern for this level uses it (QMS Level 2)
-		IF @SYS_PATTERN = 'COMPANY_PROCESS'
+		-- the process code is part of the number only where the format of this level uses it (QMS Level 2)
+		IF CHARINDEX('{PROCESS}', ISNULL(@SYS_TEMPLATE, '')) > 0
 		BEGIN
 			IF @PROCESS_CODE IS NULL OR LEN(@PROCESS_CODE) < 1
 			BEGIN
@@ -229,18 +235,56 @@ BEGIN TRY
 
 	IF @DOCUMENT_TYPE = '02' --REVISION
 	BEGIN
-		SELECT @rev_DOCUMENT_TRANSACTION_ID = DOCUMENT_TRANSACTION_ID
+		-- Concurrency (2026-11-21): one revision of a document at a time. The "a revision is
+		-- already pending" checks below read, then the INSERT much later writes; two users revising
+		-- the same document at the same moment both passed them. Without a new number the unique
+		-- index stopped the second with a raw SQL error; WITH a new number (@RENUMBER) both got
+		-- different numbers and two pending revisions replaced the same document. The lock is held
+		-- until DocumentMaintenanceController commits, so the second request waits, then sees the
+		-- first one's pending revision and gets the normal message.
+		IF @@TRANCOUNT = 0
+		BEGIN
+			SET @RETURN_MSG = 'ERROR: A revision must be saved inside a transaction.';
+			SET @RETURN_ID = 0;
+			EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @CREATED_BY
+			RETURN 0;
+		END
+
+		DECLARE @revLock INT, @revLockResource NVARCHAR(255) = N'DOCUMENT_REVISION:' + @DOCUMENT_CODE;
+		EXEC @revLock = sp_getapplock
+			@Resource = @revLockResource,
+			@LockMode = 'Exclusive',
+			@LockOwner = 'Transaction',
+			@LockTimeout = 30000;
+
+		IF @revLock < 0
+		BEGIN
+			SET @RETURN_MSG = 'ERROR: Document ' + @DOCUMENT_CODE + ' is being revised by another user right now. Please try again.';
+			SET @RETURN_ID = 0;
+			EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @CREATED_BY
+			RETURN 0;
+		END
+
+		-- The revision being revised is the one in force (Approved / Published), newest first; a
+		-- correction of a revision rejected in P4D has the same revision number (2026-12-10). Before,
+		-- this read every row without TOP 1, so the variables took the LAST row of the ordering - the
+		-- lowest revision - and a revision rejected in approval was never the base either.
+		SELECT TOP 1 @rev_DOCUMENT_TRANSACTION_ID = DOCUMENT_TRANSACTION_ID
 			,@rev_DOCUMENT_ID = DOCUMENT_ID, @rev_REVISION = REVISION, @rev_STATUS = STATUS, @rev_PREVIOUS_CODE = PREVIOUS_DOCUMENT_CODE
 			,@rev_PARENT = PARENT_DOCUMENT_CODE
 		FROM TB_R_DOCUMENT
-		WHERE DOCUMENT_CODE = @DOCUMENT_CODE ORDER BY REVISION DESC
+		WHERE DOCUMENT_CODE = @DOCUMENT_CODE AND ISNULL(DELETE_FLAG, 0) = 0
+		ORDER BY CASE WHEN STATUS IN ('1', '5') THEN 0 ELSE 1 END, REVISION DESC, DOCUMENT_TRANSACTION_ID DESC
 
 		-- Obsolete-control fix (Jul 2026): dokumen lama TIDAK lagi diarsipkan/dihapus di
 		-- sini. Ia tetap current sampai revisi baru ini benar-benar disetujui
 		-- (lihat sp_DocumentMaintenance_SupersedeRevision, dipanggil dari langkah
 		-- approval terakhir). Guard di bawah mencegah dua draft revisi berjalan
-		-- bersamaan untuk dokumen yang sama.
-		IF @rev_STATUS = '0'
+		-- bersamaan untuk dokumen yang sama. (2026-12-10: checked on its own - the variable above
+		-- never held the pending row, so this guard never fired and only the unique index stopped a
+		-- second revision, with a raw SQL error.)
+		IF EXISTS (SELECT 1 FROM TB_R_DOCUMENT WHERE DOCUMENT_CODE = @DOCUMENT_CODE
+		           AND ISNULL(DELETE_FLAG, 0) = 0 AND STATUS = '0')
 		BEGIN
 			SET @RETURN_MSG = 'ERROR: A revision is already pending approval for this document';
 			SET @RETURN_ID = 0;
@@ -287,6 +331,17 @@ BEGIN TRY
 			RETURN 0;
 		END
 	END
+
+	-- Revision number (2026-12-10, Hendra): it only goes up once QMS has accepted the current
+	-- revision in P4D. When the registration of the current revision was rejected (and it was
+	-- never accepted or sent), the corrected document keeps the same revision number; the rejected
+	-- row moves to the history when the correction is approved (sp_DocumentMaintenance_SupersedeRevision).
+	IF @DOCUMENT_TYPE = '02'
+		AND EXISTS (SELECT 1 FROM TB_R_CTRL_DOCUMENT C WHERE C.DOCUMENT_TRANSACTION_ID = @rev_DOCUMENT_TRANSACTION_ID
+		            AND ISNULL(C.DELETE_FLAG, 0) = 0 AND C.OPERATION_TYPE = 1 AND C.STATUS = '3')
+		AND NOT EXISTS (SELECT 1 FROM TB_R_CTRL_DOCUMENT C WHERE C.DOCUMENT_TRANSACTION_ID = @rev_DOCUMENT_TRANSACTION_ID
+		            AND ISNULL(C.DELETE_FLAG, 0) = 0 AND C.OPERATION_TYPE = 1 AND C.STATUS IN ('2', '5', '6'))
+		SET @rev_STEP = 0;
 
 	-- Ganti nomor saat revisi (2026-11-19, QMS): the revision gets a new number built from the
 	-- current owner (department, section, category, process, company) like a new document; the
@@ -341,7 +396,7 @@ BEGIN TRY
 	-- approval (dbo.fn_Document_IsParentable).
 	IF @DOCUMENT_TYPE = '02'
 		SET @PARENT_DOCUMENT_CODE = @rev_PARENT;
-	ELSE IF ISNULL(@SYS_PATTERN, '') <> 'PARENT'
+	ELSE IF CHARINDEX('{PARENT}', ISNULL(@SYS_TEMPLATE, '')) = 0
 		SET @PARENT_DOCUMENT_CODE = NULL;
 	ELSE IF NULLIF(@PARENT_DOCUMENT_CODE, '') IS NOT NULL
 	BEGIN
@@ -526,7 +581,7 @@ BEGIN TRY
            ,@DOCUMENT_DATE
            ,@FILE_PATH
            ,0--@STATUS
-           ,IIF(@DOCUMENT_TYPE = '02', @rev_REVISION + 1, 0)
+           ,IIF(@DOCUMENT_TYPE = '02', @rev_REVISION + @rev_STEP, 0)
            ,@APPROVAL_ID
            ,@LEVEL_CODE
            ,@rev_DOCUMENT_ID

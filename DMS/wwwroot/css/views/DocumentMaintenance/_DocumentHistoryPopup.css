@@ -21,3 +21,15 @@
 }
 
 #datagridHistory .dh-migration-note .fa { color: #98A2B3; margin-right: 3px; }
+
+/* a revision QMS rejected in P4D: the label opens the rejection card (2026-12-10) */
+#datagridHistory .dh-rejected { cursor: pointer; }
+#datagridHistory .dh-rejected:hover, #datagridHistory .dh-rejected:focus-visible { filter: brightness(.92); outline: none; }
+
+/* wider, so the Notes column fits without hiding Action (2026-12-10) */
+#modalDocumentHistory .modal-dialog { width: min(1180px, 96vw); }
+#datagridHistory .dh-note-change { color: #344054; font-size: 12.5px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#datagridHistory .dh-note-qms { margin-top: 4px; padding: 5px 8px; border-radius: 6px; background: #FEF3F2; border: 1px solid #FECDCA; color: #7A271A; font-size: 12.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
+#datagridHistory .dh-note-meta { margin-top: 3px; font-size: 11.5px; color: #667085; }
+#datagridHistory .dh-note-markup { margin-left: 8px; font-weight: 600; color: #B54708; white-space: nowrap; }
+#datagridHistory .dh-note-markup:hover { color: #93370D; text-decoration: underline; }

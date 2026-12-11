@@ -31,5 +31,8 @@ namespace DMS.Models.DB
         public string? FILE_PATH { get; set; }
         public string? AD_USER { get; set; }
         public string? DELETE_FLAG { get; set; }
+        /// <summary>Email notification on for this user; filled by UserController, not by the SP.</summary>
+        [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+        public bool EMAIL_ENABLED { get; set; } = true;
     }
 }

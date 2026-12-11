@@ -284,7 +284,7 @@
             allowColumnResizing: true,
             noDataText: "Every code is in the system.",
             paging: { pageSize: 10 },
-            pager: { visible: "auto", showInfo: true },
+            pager: { visible: true, showPageSizeSelector: true, allowedPageSizes: DMS_PAGE_SIZES, showInfo: true },
             sorting: { mode: "none" },
             columns: [
                 { dataField: "type", caption: "Type", width: 100 },
@@ -325,8 +325,8 @@
             wordWrapEnabled: true,
             allowColumnResizing: true,
             noDataText: "No errors or warnings.",
-            paging: { pageSize: 20 },
-            pager: { visible: "auto", showInfo: true },
+            paging: { pageSize: 25 },
+            pager: { visible: true, showPageSizeSelector: true, allowedPageSizes: DMS_PAGE_SIZES, showInfo: true },
             searchPanel: { visible: true, width: 240, placeholder: "Search code, document, message..." },
             sorting: { mode: "none" },
             columns: [

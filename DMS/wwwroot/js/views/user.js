@@ -56,6 +56,7 @@ $(document).ready(function () {
             showCheckBoxesMode: "always",
             allowSelectAll: false
         },
+        onSelectionChanged: dmsKeepOneSelected,
         columns: [
             { type: "selection", width: 40, fixed: true, fixedPosition: "left" },
             {
@@ -88,6 +89,16 @@ $(document).ready(function () {
                 }
             },
             { dataField: "EMAIL", caption: "Email" },
+            {
+                name: "EMAIL_ENABLED",
+                caption: "Email Notification",
+                alignment: "center",
+                width: 150,
+                calculateCellValue: function (row) { return row.EMAIL_ENABLED ? "On" : "Off"; },
+                cellTemplate: function (container, options) {
+                    umAppendEmailToggle(container, options.data);
+                }
+            },
             { dataField: "PHONE", caption: "Phone" },
             {
                 dataField: "DEPARTMENT_NAME",
@@ -195,6 +206,41 @@ function renderUserStats(data) {
     $("#userStatInactive").text(inactive);
 }
 
+// Email notification per user (2026-12-08). Off: no email from DMS, in-app notifications stay.
+function umAppendEmailToggle(container, row) {
+    var $checkbox = $("<input>").attr({ type: "checkbox", "aria-label": "Email notification for " + row.USERNAME })
+        .prop("checked", !!row.EMAIL_ENABLED)
+        .prop("disabled", !gCanEdit || row.DELETE_FLAG == "1")
+        .on("change", function () { umSetEmailEnabled(row, this.checked, $checkbox); });
+
+    $("<label>").addClass("dms-toggle").attr("title", "In-app notifications are always sent")
+        .append($checkbox, $("<span>").addClass("dms-toggle-slider"))
+        .appendTo(container);
+}
+
+function umSetEmailEnabled(row, enabled, $checkbox) {
+    $checkbox.prop("disabled", true);
+    $.ajax({
+        type: "POST",
+        url: userConfig.urls.setEmailEnabled,
+        dataType: "json",
+        data: { username: row.USERNAME, enabled: enabled }
+    }).done(function (result) {
+        if (result.status) {
+            showSuccessMesgGrowl(result.message);
+            $("#datagrid").dxDataGrid("instance").refresh();
+        } else {
+            $checkbox.prop("checked", !enabled);
+            showErrorMesgGrowl(result.message);
+        }
+    }).fail(function () {
+        $checkbox.prop("checked", !enabled);
+        showErrorMesgGrowl("The email setting could not be saved. Please try again.");
+    }).always(function () {
+        $checkbox.prop("disabled", false);
+    });
+}
+
 function umCloseActionMenu() {
     $(".um-dropdown-menu").remove();
 }
@@ -242,11 +288,6 @@ function umOpenActionMenu($btn, row) {
         if (gCanEdit) {
             $("<li>").append($("<button>").attr("type", "button").addClass("dp-menu-edit").html('<i class="fa fa-pencil"></i> Edit').on("click", function (e) {
                 e.stopPropagation(); umCloseActionMenu(); onEditPrepare(row);
-            })).appendTo($menu);
-        }
-        if (gCanPosition) {
-            $("<li>").append($("<button>").attr("type", "button").addClass("dp-menu-position").html('<i class="fa fa-sitemap"></i> Position').on("click", function (e) {
-                e.stopPropagation(); umCloseActionMenu(); onAddPositionPrepare(row);
             })).appendTo($menu);
         }
         if (gCanDelete) {
@@ -447,16 +488,7 @@ var gHasLocalPassword = true;
 $(document).ready(function () {
     setDataSelect2("addEditRoleId", userConfig.urls.roleGetRoleIdName, "- Choose -");
 
-    setDataSelect2("addEditPosition", userConfig.urls.getPositionNameAndPositionID, "- Choose -");
     loadPositionScopes();
-    setDataSelect2WithParam("addEditDivision", userConfig.urls.systemValues, "- Choose -", "DIVISION");
-    setDataSelect2WithParamMultiple("addEditDivisionMultiple", userConfig.urls.systemValues, "", "DIVISION");
-    setDataSelect2("addEditDepartment", userConfig.urls.departmentMasterGetDepartmentIdAndNameByDivision, "- Choose -");
-    setDataSelect2WithParam("addEditSection", userConfig.urls.sectionMasterGetSectionNameAndSectionIDByDepartment, "- Choose -", "");
-    initHandledDepartments();
-
-    $("#rowDivisionMultiple").hide();
-    $("#rowDivision").show();
 
     $("#btn_add").on("click", function () {
         onAddPrepare();
@@ -474,10 +506,6 @@ $(document).ready(function () {
         getProfileData();
     }
 
-    $("#btn_save_position").on("click", function () {
-        confirmAddEditPositionData();
-    });
-
     $("#btn_delete_attachment").on("click", function () {
         confirmDeleteAttachment()
     });
@@ -494,69 +522,483 @@ $(document).ready(function () {
 
 });
 
-function toggleAdUserFields() {
-    var isAdUser = $('#addEditAdUser').is(':checked');
+// ---------- New / Edit User (redesign 2026-11-26) ----------
+// Login type as two buttons, the password part by situation (new user / own account /
+// another user's reset), validation in the form, Username and Reg No checked while typing,
+// and the Organization part saved together with a new user.
+var gEditSelf = false;
+var gUnique = { username: null, regno: null };
 
-    if (isAdUser) {
-        $('#rowOldPassword').hide();
-        $('#rowNewPassword').hide();
-        $('#rowConfirmPassword').hide();
-    } else {
-        if (gScreenMode === 'EDIT' && gHasLocalPassword) {
-            $('#rowOldPassword').show();
-        } else {
-            $('#rowOldPassword').hide();
-        }
-        $('#rowNewPassword').show();
-        $('#rowConfirmPassword').show();
+function ufPwMode() {
+    if ($('#addEditAdUser').is(':checked')) return 'ad';
+    if (gScreenMode === 'ADD') return 'add';
+    return gEditSelf ? 'self' : 'reset';
+}
+
+function toggleAdUserFields() {
+    var isAd = $('#addEditAdUser').is(':checked');
+    $('#modalAddEdit .uf-seg button').removeClass('active').attr('aria-checked', 'false')
+        .filter('[data-login="' + (isAd ? 'ad' : 'local') + '"]').addClass('active').attr('aria-checked', 'true');
+
+    var mode = ufPwMode();
+    var resetOn = $('#ufResetToggle').is(':checked');
+    var showPw = mode === 'add' || mode === 'self' || (mode === 'reset' && resetOn);
+
+    $('#ufAdNote').toggle(mode === 'ad');
+    $('#ufResetWrap').toggle(mode === 'reset');
+    $('#ufSelfHint').toggle(mode === 'self');
+    $('#rowOldPassword').toggle(mode === 'self' && gHasLocalPassword);
+    $('#ufPwRow, #ufPwRule').toggle(showPw);
+    $('#ufPwTools').toggle(mode === 'add' || (mode === 'reset' && resetOn));
+    $('#labelNewPassword').html((mode === 'add' ? 'Password' : 'New Password') + ' <span class="text-red">*</span>');
+    ['oldpw', 'pw', 'pw2'].forEach(ufClearError);
+}
+
+$(document).on('click', '#modalAddEdit .uf-seg button', function () {
+    $('#addEditAdUser').prop('checked', $(this).data('login') === 'ad').trigger('change');
+});
+
+$(document).on('change', '#ufResetToggle', function () {
+    if (!this.checked) ufResetPasswordInputs();
+    toggleAdUserFields();
+    if (this.checked) $('#addEditPassword').focus();
+});
+
+// ----- inline errors -----
+function ufField(name) { return $('#modalAddEdit .uf-field[data-field="' + name + '"]'); }
+function ufSetError(name, message) {
+    ufField(name).removeClass('is-valid').addClass('is-invalid').find('.uf-error').first().text(message);
+}
+function ufClearError(name) { ufField(name).removeClass('is-invalid is-valid'); }
+
+$(document).on('input change', '#modalAddEdit .uf-field input, #modalAddEdit .uf-field select', function () {
+    $(this).closest('.uf-field').removeClass('is-invalid');
+});
+
+// ----- Name on Documents preview, role description -----
+function ufDocNamePreview() {
+    var name = $.trim($('#addEditDocumentName').val()) || $.trim($('#addEditFullname').val());
+    $('#ufDocNamePreview b').text(name);
+    $('#ufDocNamePreview').toggleClass('is-empty', !name);
+}
+$(document).on('input', '#addEditDocumentName, #addEditFullname', ufDocNamePreview);
+
+$(document).on('change', '#addEditRoleId', function () {
+    var id = $(this).val();
+    var map = userConfig.roleDescriptions || {};
+    $('#ufRoleDesc').text(id ? (map[id] || '') : '');
+});
+
+// ----- Username / Reg No already in use -----
+function ufCheckUnique(field, name, $input) {
+    var value = $.trim($input.val());
+    if (!value) return;
+    $.getJSON(userConfig.urls.checkUnique, { field: field, value: value, username: gScreenMode === 'EDIT' ? gId : '' }, function (r) {
+        if ($.trim($input.val()) !== value) return;
+        gUnique[name] = (r && r.status && r.message) ? r.message : null;
+        if (gUnique[name]) ufSetError(name, gUnique[name]);
+        else ufField(name).removeClass('is-invalid').addClass('is-valid');
+    });
+}
+$(document).on('blur', '#addEditUsername', function () {
+    if (gScreenMode === 'ADD') ufCheckUnique('USERNAME', 'username', $(this));
+});
+$(document).on('blur', '#addEditRegNo', function () { ufCheckUnique('REG_NO', 'regno', $(this)); });
+$(document).on('input', '#addEditUsername', function () { gUnique.username = null; ufField('username').removeClass('is-valid'); });
+$(document).on('input', '#addEditRegNo', function () { gUnique.regno = null; ufField('regno').removeClass('is-valid'); });
+
+// ----- password: rule, strength, temporary password -----
+function ufPwProblem(pw) {
+    if (!pw) return 'Enter a password.';
+    if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return 'At least 8 characters, with letters and numbers.';
+    return null;
+}
+
+$(document).on('input', '#addEditPassword', function () {
+    var pw = $(this).val();
+    var score = 0;
+    if (pw.length >= 8) score++;
+    if (/[A-Za-z]/.test(pw) && /[0-9]/.test(pw)) score++;
+    if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) score++;
+    if (pw.length >= 12 || /[^A-Za-z0-9]/.test(pw)) score++;
+    var $m = $('#ufPwMeter').removeClass('is-ok is-good');
+    $m.find('span').css('width', (pw ? Math.max(score, 1) * 25 : 0) + '%');
+    if (!ufPwProblem(pw)) $m.addClass(score >= 3 ? 'is-good' : 'is-ok');
+});
+
+function ufRandomChar(chars) {
+    var a = new Uint32Array(1);
+    window.crypto.getRandomValues(a);
+    return chars.charAt(a[0] % chars.length);
+}
+
+function ufGeneratePassword() {
+    var upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ', lower = 'abcdefghijkmnpqrstuvwxyz', digits = '23456789';
+    var all = upper + lower + digits;
+    var out = [ufRandomChar(upper), ufRandomChar(lower), ufRandomChar(digits), ufRandomChar(digits)];
+    while (out.length < 10) out.push(ufRandomChar(all));
+    for (var i = out.length - 1; i > 0; i--) {
+        var a = new Uint32Array(1);
+        window.crypto.getRandomValues(a);
+        var j = a[0] % (i + 1);
+        var t = out[i]; out[i] = out[j]; out[j] = t;
     }
+    return out.join('');
+}
+
+function ufShowPasswords(show) {
+    $('#addEditPassword, #addEditConfirmPassword').attr('type', show ? 'text' : 'password');
+    $('#modalAddEdit .uf-toggle-pw').toggleClass('fa-eye-slash', show).toggleClass('fa-eye', !show);
+}
+
+function ufResetPasswordInputs() {
+    $('#addEditOldPassword, #addEditPassword, #addEditConfirmPassword').val('');
+    ufShowPasswords(false);
+    $('#ufPwMeter').removeClass('is-ok is-good').find('span').css('width', 0);
+    $('#ufCopyPw').hide();
+}
+
+$(document).on('click', '#ufGeneratePw', function () {
+    var pw = ufGeneratePassword();
+    $('#addEditPassword, #addEditConfirmPassword').val(pw);
+    ufShowPasswords(true);
+    $('#addEditPassword').trigger('input');
+    ufClearError('pw'); ufClearError('pw2');
+    $('#ufCopyPw').show();
+});
+
+$(document).on('click', '#ufCopyPw', function () {
+    var text = 'DMS login\nUsername: ' + $.trim($('#addEditUsername').val()) + '\nPassword: ' + $('#addEditPassword').val()
+        + ($('#ufMustChange').is(':checked') ? '\nYou will be asked to set your own password at first login.' : '');
+    var done = function () { showSuccessMesgGrowl('Login details copied. Send them to the user privately.'); };
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done, function () { ufCopyFallback(text); done(); });
+    } else {
+        ufCopyFallback(text);
+        done();
+    }
+});
+
+function ufCopyFallback(text) {
+    var $t = $('<textarea>').val(text).css({ position: 'fixed', top: '-1000px' }).appendTo('#modalAddEdit');
+    $t[0].select();
+    try { document.execCommand('copy'); } catch (e) { /* ignore */ }
+    $t.remove();
+}
+
+// ----- Organization (New User only) -----
+function ufSelect2(id, url, param, options) {
+    options = options || {};
+    $('#' + id).select2({
+        width: '100%',
+        multiple: !!options.multiple,
+        allowClear: !options.multiple,
+        placeholder: options.placeholder || '- Choose -',
+        dropdownParent: $('#modalAddEdit'),
+        ajax: {
+            url: url,
+            dataType: 'json',
+            delay: 200,
+            data: function (params) {
+                return { q: params.term || '', pageLimit: 20, page: params.page || 1, param: typeof param === 'function' ? param() : param };
+            },
+            processResults: function (data) {
+                var items = (data && data.items) || [];
+                var shown = options.filter ? items.filter(options.filter) : items;
+                return { results: shown.map(function (x) { return { id: x.id, text: x.text }; }), pagination: { more: items.length >= 20 } };
+            }
+        }
+    });
+}
+
+var gOrgReady = false;
+function ufInitOrg() {
+    if (gOrgReady) return;
+    gOrgReady = true;
+    ufSelect2('ufPosition', userConfig.urls.getPositionNameAndPositionID, '', {
+        // appointed roles (Appointment master) are not given here
+        filter: function (x) { return (x.scope || '').toUpperCase() !== 'APPOINTMENT'; }
+    });
+    ufSelect2('ufDivision', userConfig.urls.systemValues, 'DIVISION');
+    ufSelect2('ufDivisionMulti', userConfig.urls.systemValues, 'DIVISION', { multiple: true, placeholder: 'Choose one or more divisions' });
+    ufSelect2('ufDepartment', userConfig.urls.departmentMasterGetDepartmentIdAndNameByDivision, function () { return $('#ufDivision').val() || ''; });
+    ufSelect2('ufSection', userConfig.urls.sectionMasterGetSectionNameAndSectionIDByDepartment, function () { return $('#ufDepartment').val() || ''; });
+    ufSelect2('ufHandled', userConfig.urls.departmentMasterGetDepartmentIdAndNameByDivision, '', { multiple: true, placeholder: '- None -' });
+
+    $('#ufPosition').on('change', function () { ufClearSelect('#ufDivisionMulti'); ufOrgApply(); });
+    $('#ufDivision').on('change', function () { ufClearSelect('#ufDepartment'); ufOrgApply(); });
+    $('#ufDepartment').on('change', function () { ufClearSelect('#ufSection'); ufOrgApply(); });
+}
+
+function ufClearSelect(selector) {
+    var v = $(selector).val();
+    if (v && (!$.isArray(v) || v.length)) $(selector).val(null).trigger('change');
+}
+
+function ufOrgNeeds() {
+    var pos = $('#ufPosition').val();
+    var scope = positionScope(pos);
+    var multi = pos == '5';
+    return {
+        position: pos,
+        multi: multi,
+        division: !!pos && !multi && (scope === 'DIVISION' || scope === 'DEPARTMENT' || scope === 'SECTION'),
+        department: !!pos && !multi && (scope === 'DEPARTMENT' || scope === 'SECTION'),
+        section: !!pos && !multi && scope === 'SECTION'
+    };
+}
+
+function ufOrgApply() {
+    var n = ufOrgNeeds();
+    $('#ufDivisionWrap').toggle(!n.multi);
+    $('#ufDivisionMultiWrap').toggle(n.multi);
+    if (!n.division) ufClearSelect('#ufDivision');
+    if (!n.department) ufClearSelect('#ufDepartment');
+    if (!n.section) ufClearSelect('#ufSection');
+    $('#ufDivision').prop('disabled', !n.division);
+    $('#ufDepartment').prop('disabled', !n.department || !$('#ufDivision').val());
+    $('#ufSection').prop('disabled', !n.section || !$('#ufDepartment').val());
+    ufField('division').find('.uf-req').toggle(n.division);
+    ufField('department').find('.uf-req').toggle(n.department);
+    ufField('section').find('.uf-req').toggle(n.section);
+}
+
+function ufOrgReset() {
+    ufInitOrg();
+    ['#ufPosition', '#ufDivision', '#ufDivisionMulti', '#ufDepartment', '#ufSection', '#ufHandled'].forEach(function (s) {
+        $(s).empty().val(null).trigger('change.select2');
+    });
+    ufOrgApply();
+}
+
+// Organization in New and Edit User alike (2026-11-27; the separate Position dialog is gone)
+function ufOrgVisible() { return !!gCanPosition; }
+
+// ----- tabs (2026-11-27): Account (with the password) / Access & Organization / Signature -----
+// New User walks through them with Next / Back (each step is checked first); Edit User can
+// open any tab and save at once. A tab shows a check when complete and a red mark on errors.
+var UF_TAB_OF = {
+    username: 0, regno: 0, fullname: 0, docname: 0, email: 0, phone: 0,
+    role: 1, position: 1, division: 1, divisions: 1, department: 1, section: 1,
+    oldpw: 0, pw: 0, pw2: 0
+};
+var UF_LAST_TAB = 2;
+
+// the Signature tab only while Signature Settings uses uploaded images
+function ufSetSignatureTab() {
+    var upload = userConfig.signatureMethod === 'UPLOAD';
+    $('#ufTabSignature').toggle(upload);
+    UF_LAST_TAB = upload ? 2 : 1;
+}
+var gUfTab = 0;
+
+function ufGoTab(n) {
+    gUfTab = n;
+    $('#ufTabs .uf-tab').removeClass('active').attr('aria-selected', 'false')
+        .filter('[data-tab="' + n + '"]').addClass('active').attr('aria-selected', 'true');
+    $('#modalAddEdit .uf-pane').removeClass('active').filter('[data-pane="' + n + '"]').addClass('active');
+    $('#modalAddEdit .modal-body').scrollTop(0);
+    ufUpdateFooter();
+}
+
+function ufUpdateFooter() {
+    var isAdd = gScreenMode === 'ADD';
+    $('#ufBack').toggle(isAdd && gUfTab > 0);
+    $('#ufNext').toggle(isAdd && gUfTab < UF_LAST_TAB);
+    $('#btn_save').toggle(!isAdd || gUfTab === UF_LAST_TAB);
+}
+
+function ufMarkTab(n, state) {
+    var $t = $('#ufTabs .uf-tab[data-tab="' + n + '"]').removeClass('is-done is-error');
+    var $m = $t.find('.uf-tab-mark').empty();
+    if (state === 'done') { $t.addClass('is-done'); $m.html('<i class="fa fa-check-circle"></i>'); }
+    if (state === 'error') { $t.addClass('is-error'); $m.html('<i class="fa fa-exclamation-circle"></i>'); }
+}
+
+function ufResetTabs() {
+    for (var i = 0; i <= UF_LAST_TAB; i++) ufMarkTab(i, null);
+    ufGoTab(0);
+}
+
+$(document).on('click', '#ufTabs .uf-tab', function () { ufGoTab(+$(this).data('tab')); });
+
+$(document).on('click', '#ufNext', function () {
+    if (!ufValidate(gUfTab)) return;
+    ufGoTab(gUfTab + 1);
+    var $first = $('#modalAddEdit .uf-pane.active').find('input:visible:not([type=checkbox]), select').first();
+    if ($first.is('select.select2-hidden-accessible')) $first.select2('open'); else $first.focus();
+});
+
+$(document).on('click', '#ufBack', function () { ufGoTab(Math.max(0, gUfTab - 1)); });
+
+// Edit User: the current position, Departments Handled included
+function ufOrgSet(selector, id, text) {
+    if (id === null || id === undefined || id === '') return;
+    $(selector).append(new Option(text || id, id, true, true)).trigger('change.select2');
+}
+
+function ufOrgLoad(username) {
+    ufOrgReset();
+    $.ajax({
+        type: 'POST',
+        url: userConfig.urls.positionGetByKey,
+        async: false,
+        data: { USERNAME: username },
+        success: function (result) {
+            if (!result || result.status != true) return;
+            (result.handled || []).forEach(function (d) {
+                ufOrgSet('#ufHandled', d.DEPARTMENT_ID, d.DEPARTMENT_CODE + ' - ' + d.DEPARTMENT_NAME);
+            });
+            var data = result.data;
+            if (!data) { ufOrgApply(); return; }
+            if (result.mode == 'multiple') {
+                var rows = $.isArray(data) ? data : [data];
+                if (rows.length) ufOrgSet('#ufPosition', rows[0].POSITION_ID, rows[0].POSITION_NAME);
+                rows.forEach(function (r) { ufOrgSet('#ufDivisionMulti', r.DIVISION, r.DIVISION + ' - ' + r.DIVISION_NAME); });
+            } else {
+                ufOrgSet('#ufPosition', data.POSITION_ID, data.POSITION_NAME);
+                ufOrgSet('#ufDivision', data.DIVISION, data.DIVISION + ' - ' + data.DIVISION_NAME);
+                ufOrgSet('#ufDepartment', data.DEPARTMENT_ID, data.DEPARTMENT_NAME);
+                ufOrgSet('#ufSection', data.SECTION_ID, data.SECTION_NAME);
+            }
+            ufOrgApply();
+        }
+    });
+}
+
+// ----- validation (onlyTab: just that tab, for Next) -----
+function ufValidate(onlyTab) {
+    var all = onlyTab === undefined || onlyTab === null;
+    var errors = {};
+    function bad(name, message) {
+        var tab = UF_TAB_OF[name];
+        if (!all && tab !== onlyTab) return;
+        ufSetError(name, message);
+        if (!errors[tab]) errors[tab] = name;
+    }
+    $('#modalAddEdit .uf-field').each(function () {
+        var tab = UF_TAB_OF[$(this).data('field')];
+        if (all || tab === onlyTab) $(this).removeClass('is-invalid');
+    });
+
+    var username = $.trim($('#addEditUsername').val());
+    if (gScreenMode === 'ADD') {
+        if (!username) bad('username', 'Enter a username.');
+        else if (gUnique.username) bad('username', gUnique.username);
+    }
+    if (!$.trim($('#addEditRegNo').val())) bad('regno', 'Enter the employee registration number.');
+    else if (gUnique.regno) bad('regno', gUnique.regno);
+    if (!$.trim($('#addEditFullname').val())) bad('fullname', 'Enter the full name.');
+
+    var email = $.trim($('#addEditEmail').val());
+    if (!email) bad('email', 'Enter an email address.');
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) bad('email', 'Enter a valid email address, e.g. name@company.co.id.');
+
+    var phone = $.trim($('#addEditPhone').val());
+    if (phone && !/^[0-9+\-\s().]{6,20}$/.test(phone)) bad('phone', 'Use numbers, spaces, + or - only.');
+
+    if (!$('#addEditRoleId').val()) bad('role', 'Choose a role.');
+
+    if (ufOrgVisible()) {
+        var n = ufOrgNeeds();
+        if (!n.position) { if (gScreenMode === 'ADD') bad('position', 'Choose a position.'); }
+        else if (n.multi && !($('#ufDivisionMulti').val() || []).length) bad('divisions', 'Choose at least one division.');
+        else {
+            if (n.division && !$('#ufDivision').val()) bad('division', 'Choose a division.');
+            if (n.department && !$('#ufDepartment').val()) bad('department', 'Choose a department.');
+            if (n.section && !$('#ufSection').val()) bad('section', 'Choose a section.');
+        }
+    }
+
+    var mode = ufPwMode();
+    var pw = $('#addEditPassword').val(), pw2 = $('#addEditConfirmPassword').val(), oldPw = $('#addEditOldPassword').val();
+    var checkPw = mode === 'add' || (mode === 'reset' && $('#ufResetToggle').is(':checked'))
+        || (mode === 'self' && (pw || pw2 || oldPw));
+    if (checkPw) {
+        if (mode === 'self' && gHasLocalPassword && !oldPw) bad('oldpw', 'Enter the current password.');
+        var problem = ufPwProblem(pw);
+        if (problem) bad('pw', problem);
+        else if (pw !== pw2) bad('pw2', 'The passwords do not match.');
+    }
+
+    // tab marks: only for tabs that were checked
+    for (var t = 0; t <= UF_LAST_TAB; t++) {
+        if (all || t === onlyTab) ufMarkTab(t, errors[t] ? 'error' : 'done');
+    }
+
+    var firstTab = null;
+    for (var k = 0; k <= UF_LAST_TAB; k++) { if (errors[k]) { firstTab = k; break; } }
+    if (firstTab !== null) {
+        if (gUfTab !== firstTab) ufGoTab(firstTab);
+        ufField(errors[firstTab]).find('input:visible, select').first().focus();
+        return false;
+    }
+    return true;
+}
+
+// a server message back onto its field
+function ufShowServerError(message) {
+    var m = message || '';
+    var name = /Reg No/i.test(m) ? 'regno'
+        : /Username/i.test(m) ? 'username'
+        : /Email/i.test(m) ? 'email'
+        : /Old Password/i.test(m) ? 'oldpw'
+        : /Password/i.test(m) ? 'pw'
+        : /^Position|Division|Department|Section/i.test(m) && ufOrgVisible() ? 'position'
+        : null;
+    if (name) {
+        ufSetError(name, m.replace(/^ERROR\s*:\s*/i, ''));
+        ufMarkTab(UF_TAB_OF[name], 'error');
+        ufGoTab(UF_TAB_OF[name]);
+    }
+    showErrorMesgGrowl(m);
 }
 
 function onAddPrepare() {
     gScreenMode = 'ADD';
-    $('#modal-title').html("New User");
+    gEditSelf = false;
+    gId = null;
+    gUnique = { username: null, regno: null };
+    $('#modal-title').text('New User');
+    $('#ufHeaderSub').text('Create an account, give it a role and a position.');
+    $('#ufHeaderIcon').attr('class', 'fa fa-user-plus');
+    $('#ufSaveText').text('Create User');
 
     $('#addEditUsername').prop('disabled', false);
-
-    $('#addEditUsername').val("");
-    $('#addEditRegNo').val("");
-    $('#addEditFullname').val("");
-    $('#addEditOldPassword').val("");
-    $('#addEditPassword').val("");
-    $('#addEditConfirmPassword').val("");
-    $('#addEditEmail').val("");
-    $('#addEditPhone').val("");
-    $('#addEditRoleId').val("").trigger("change");
+    $('#addEditUsername, #addEditRegNo, #addEditFullname, #addEditDocumentName, #addEditEmail, #addEditPhone').val('');
+    $('#addEditRoleId').val('').trigger('change');
     $('#addEditAdUser').prop('checked', false);
-    //$('#addEditDivision').val("").trigger("change");
-    //$('#addEditDepartment').val("").trigger("change");
-    $('#fileNameContainer :input[type="text"]').val("");
-    
+    $('#modalAddEdit .uf-seg button').prop('disabled', false);
+    $('#ufResetToggle').prop('checked', false);
+    $('#ufMustChange').prop('checked', true);
+    ufResetPasswordInputs();
+    $('#fileNameContainer :input[type="text"]').val('');
+    $('#filePath').val('');
+
     $('#btn_download_attachment').hide();
     $('#btn_delete_attachment').hide();
     $('#ufAvatarImg').attr('src', '').hide();
     $('#ufAvatarPlaceholder').show();
     resetSignatureWidget();
 
-    $('#rowOldPassword').hide();
-    $('#spanEditPassword').hide();
-    $('#labelNewPassword').text("");
-    $('#labelNewPassword').append(
-        'Password <span class="text-red"> *</span>'
-    );
-
     gAttachmentPath = null;
     gHasLocalPassword = true;
 
-    //$('#addEditDivision').prop('disabled', false);
-    //$('#addEditDepartment').prop('disabled', true);
+    $('#ufOrgSection').toggle(ufOrgVisible());
+    if (ufOrgVisible()) ufOrgReset();
+    ufSetSignatureTab();
 
+    $('#modalAddEdit .uf-field').removeClass('is-invalid is-valid');
+    ufDocNamePreview();
     toggleAdUserFields();
+    $('#ufTab1Label').text(ufOrgVisible() ? 'Access & Organization' : 'Access');
+    ufResetTabs();
 
-    $("#modalAddEdit").modal();
-    $('#modalAddEdit').on('shown.bs.modal', function () {
+    $('#modalAddEdit').one('shown.bs.modal', function () {
+        $('#modalAddEdit .modal-body').scrollTop(0);
         $('#addEditUsername').focus();
     });
+    $('#modalAddEdit').modal();
 }
 
 function onEditPrepare(row) {
@@ -574,19 +1016,27 @@ function onEditPrepare(row) {
                 var data = result.data;
 
                 gScreenMode = 'EDIT';
-                $('#modal-title').html("Edit User");
+                gEditSelf = (data.USERNAME || '').toLowerCase() === (userConfig.loginUsername || '').toLowerCase();
+                gUnique = { username: null, regno: null };
+                $('#modal-title').text("Edit User");
+                $('#ufHeaderSub').text(gEditSelf ? 'Your own account.' : 'Update account details, access or password.');
+                $('#ufHeaderIcon').attr('class', 'fa fa-user');
+                $('#ufSaveText').text('Save Changes');
                 $("#addEditRoleId").empty().trigger('change');
-
-                $('#rowOldPassword').show();
-                $('#spanEditPassword').show();
-                $('#labelNewPassword').text("");
-                $('#labelNewPassword').append(
-                    'New Password <span class="text-red"> *</span>'
-                );
+                $('#ufResetToggle').prop('checked', false);
+                $('#ufMustChange').prop('checked', true);
+                ufResetPasswordInputs();
+                $('#ufOrgSection').toggle(ufOrgVisible());
+                if (ufOrgVisible()) ufOrgLoad(data.USERNAME);
+                ufSetSignatureTab();
+                $('#modalAddEdit .uf-field').removeClass('is-invalid is-valid');
+                // the login type of your own account is changed by another administrator
+                $('#modalAddEdit .uf-seg button').prop('disabled', gEditSelf);
 
                 $('#addEditUsername').val(data.USERNAME);
                 $('#addEditRegNo').val(data.REG_NO);
                 $('#addEditFullname').val(data.FULL_NAME);
+                $("#addEditDocumentName").val(data.DOCUMENT_NAME || "");
                 $('#addEditOldPassword').val("");
                 $('#addEditPassword').val("");
                 $('#addEditConfirmPassword').val("");
@@ -640,11 +1090,16 @@ function onEditPrepare(row) {
 
                 //$('#addEditDepartment').prop('disabled', false);
                 $('#addEditUsername').prop('disabled', true);
+                ufDocNamePreview();
+                toggleAdUserFields();
+                $('#ufTab1Label').text(ufOrgVisible() ? 'Access & Organization' : 'Access');
+                ufResetTabs();
 
-                $("#modalAddEdit").modal();
-                $('#modalAddEdit').on('shown.bs.modal', function () {
-                    $('#addEditRegNo').focus();
+                $('#modalAddEdit').one('shown.bs.modal', function () {
+                    $('#modalAddEdit .modal-body').scrollTop(0);
+                    $('#addEditFullname').focus();
                 });
+                $("#modalAddEdit").modal();
             } else {
                 showErrorMesgGrowl(result.message);
             }
@@ -678,75 +1133,9 @@ function positionScope(position) {
     return "SECTION";
 }
 
-function setDivision(val) {
-    var position = val;
-    var scope = positionScope(position);
-
-    if (position == '5') { //Executive Officer
-        //Set Multiple Division
-        $("#rowDivisionMultiple").show();
-        $("#addEditDivisionMultiple").val([]).trigger('change');
-        $("#rowDivision").hide();
-
-        $('#addEditDivision').prop('disabled', true);
-        $('#addEditDepartment').prop('disabled', true);
-        $('#addEditSection').prop('disabled', true);
-    } else if (scope == "COMPANY" || scope == "") { //Direktur, Presiden Direktur, or nothing chosen
-        $("#rowDivision").show();
-        $("#rowDivisionMultiple").hide();
-        $('#addEditDivision').prop('disabled', true);
-        $('#addEditDepartment').prop('disabled', true);
-        $('#addEditSection').prop('disabled', true);            
-    } else {
-        $("#rowDivision").show();
-        $("#rowDivisionMultiple").hide();
-        $('#addEditDivision').prop('disabled', false);
-        $('#addEditDepartment').prop('disabled', true);
-        $('#addEditSection').prop('disabled', true);
-    }
-
-    $('#addEditDivision').val("").trigger("change");
-}
-
-function setDepartment(val) {
-    var division = val;
-    var position = $("#addEditPosition").val();
-
-    if (division == null || division == "") {
-        $('#addEditDepartment').prop('disabled', true);
-    } else {
-        var scope = positionScope(position);
-        if (scope == "DEPARTMENT" || scope == "SECTION") { //Dept. Head, Specialist, Section Head, Supervisor, Staff, ...
-            $('#addEditDepartment').prop('disabled', false);
-        } else {
-            $('#addEditDepartment').prop('disabled', true);
-        }
-    }
-
-    $('#addEditDepartment').val("").trigger("change");
-    setDataSelect2WithParam("addEditDepartment", userConfig.urls.departmentMasterGetDepartmentIdAndNameByDivision, "- Choose -", division);
-}
-
-function setSection(val) {
-    var department = val;
-    var position = $("#addEditPosition").val();
-
-    if (department == null || department == "") {
-        $('#addEditSection').prop('disabled', true);
-    } else {
-        if (positionScope(position) == "SECTION") { //Section Head, Supervisor, Coordinator, Staff, ...
-            $('#addEditSection').prop('disabled', false);
-        } else {
-            $('#addEditSection').prop('disabled', true);
-        }
-    }
-
-    $('#addEditSection').val("").trigger("change");
-    setDataSelect2WithParam("addEditSection", userConfig.urls.sectionMasterGetSectionNameAndSectionIDByDepartment, "- Choose -", department);
-}
-
 function confirmAddEditData() {
-    showConfirmMesg("Are you sure you want to continue process?", addEditData, "Confirmation");
+    if (!ufValidate()) return;
+    addEditData();
 }
 
 $(document).on('change', '#filePath', function (e) {
@@ -756,45 +1145,51 @@ $(document).on('change', '#filePath', function (e) {
 });
 
 function addEditData() {
-    if (url === "/User/Profile") {
-        ROLE_ID = $('#addEditRoleIdProfile').val();
-    } else {
-        ROLE_ID = $('#addEditRoleId').val();
-    }
-
     popUpProgressShow();
     var data = new FormData();
-    
-    var isAdUser = $('#addEditAdUser').is(':checked');
+    var mode = ufPwMode();
+    var isAdUser = mode === 'ad';
 
     data.append("screenMode", gScreenMode);
-    data.append("USERNAME", $('#addEditUsername').val());
-    data.append("REG_NO", $('#addEditRegNo').val());
-    data.append("FULL_NAME", $('#addEditFullname').val());
-    if (!isAdUser) {
+    data.append("USERNAME", $.trim($('#addEditUsername').val()));
+    data.append("REG_NO", $.trim($('#addEditRegNo').val()));
+    data.append("FULL_NAME", $.trim($('#addEditFullname').val()));
+    data.append("DOCUMENT_NAME", $.trim($("#addEditDocumentName").val() || ""));
+    data.append("EMAIL", $.trim($('#addEditEmail').val()));
+    data.append("PHONE", $.trim($('#addEditPhone').val()));
+    data.append("ROLE_ID", $('#addEditRoleId').val());
+    data.append("AD_USER", isAdUser ? "1" : "0");
+
+    if (mode === 'add') {
+        data.append("PASSWORD", $('#addEditPassword').val());
+        data.append("CONFIRM_PASSWORD", $('#addEditConfirmPassword').val());
+        data.append("MUST_CHANGE_PASSWORD", $('#ufMustChange').is(':checked') ? "1" : "0");
+    } else if (mode === 'self' && $('#addEditPassword').val()) {
         data.append("OLD_PASSWORD", $('#addEditOldPassword').val());
         data.append("PASSWORD", $('#addEditPassword').val());
         data.append("CONFIRM_PASSWORD", $('#addEditConfirmPassword').val());
+    } else if (mode === 'reset' && $('#ufResetToggle').is(':checked')) {
+        data.append("RESET_PASSWORD", $('#addEditPassword').val());
+        data.append("MUST_CHANGE_PASSWORD", $('#ufMustChange').is(':checked') ? "1" : "0");
     }
-    data.append("EMAIL", $('#addEditEmail').val());
-    data.append("PHONE", $('#addEditPhone').val());
-    data.append("ROLE_ID", ROLE_ID);
-    data.append("AD_USER", isAdUser ? "1" : "0");
+
+    if (ufOrgVisible() && ufOrgNeeds().position) {
+        var n = ufOrgNeeds();
+        data.append("POSITION_ID", n.position || "");
+        data.append("DIVISION", n.division ? ($('#ufDivision').val() || "") : "");
+        data.append("DEPARTMENT_ID", n.department ? ($('#ufDepartment').val() || "") : "");
+        data.append("SECTION_ID", n.section ? ($('#ufSection').val() || "") : "");
+        if (n.multi) ($('#ufDivisionMulti').val() || []).forEach(function (d) { data.append("arrDivision", d); });
+        ($('#ufHandled').val() || []).forEach(function (d) { data.append("arrHandledDepartment", d); });
+    }
 
     if (gAttachmentPath !== null) {
         data.append("FILE_PATH", gAttachmentPath);
     }
 
-    if ($('#filePath').val() !== "" && $('#filePath').val() !== null && $('#filePath').val() !== undefined) {
-        e = ex;
-        var files = e.target.files;
-        if (files.length > 0) {
-            if (window.FormData !== undefined) {
-                for (var x = 0; x < files.length; x++) {
-                    data.append("file" + x, files[x]);
-                }
-            }
-        }
+    var photo = $('#filePath')[0];
+    if (photo && photo.files && photo.files.length > 0) {
+        data.append("file0", photo.files[0]);
     }
 
     $.ajax({
@@ -804,24 +1199,16 @@ function addEditData() {
         processData: false,
         data: data,
         success: function (result) {
-            //popUpProgressHide();
             if (result.status == true) {
-                //if (gScreenMode === 'EDIT_PROFILE') {
-                if (url === "/User/Profile") {
+                uploadStagedSignatureIfAny($.trim($('#addEditUsername').val()), function () {
                     showSuccessMesgGrowl(result.message);
-                    getProfileData();
+                    onSearch();
+                    $("#modalAddEdit").modal('hide');
                     popUpProgressHide();
-                } else {
-                    uploadStagedSignatureIfAny($('#addEditUsername').val(), function () {
-                        showSuccessMesgGrowl(result.message);
-                        onSearch();
-                        $("#modalAddEdit").modal('hide');
-                        popUpProgressHide();
-                    });
-                }
-            }else {
-               showErrorMesgGrowl(result.message);
-               popUpProgressHide();
+                });
+            } else {
+                popUpProgressHide();
+                ufShowServerError(result.message);
             }
         },
         error: function (result) {
@@ -849,6 +1236,7 @@ function getProfileData() {
                 $('#addEditUsername').val(data.USERNAME);
                 $('#addEditRegNo').val(data.REG_NO);
                 $('#addEditFullname').val(data.FULL_NAME);
+                $("#addEditDocumentName").val(data.DOCUMENT_NAME || "");
                 $('#addEditOldPassword').val("");
                 $('#addEditPassword').val("");
                 $('#addEditConfirmPassword').val("");
@@ -930,166 +1318,6 @@ function restoreData() {
             }
         },
         error: function (result) {
-            showErrorMesgGrowl(result);
-        }
-    });
-}
-
-// Departments Handled (document PIC, 2026-11-17): every active department, any division.
-function initHandledDepartments() {
-    $("#addEditHandledDepartment").select2({
-        multiple: true,
-        placeholder: "- None -",
-        width: "100%",
-        dropdownParent: $("#modalAddEditPosition"),
-        ajax: {
-            url: userConfig.urls.departmentMasterGetDepartmentIdAndNameByDivision,
-            dataType: "json",
-            delay: 250,
-            data: function (params) { return { q: params.term || "", pageLimit: 20, page: params.page || 1, param: "" }; },
-            processResults: function (data) {
-                return { results: data.items || [], pagination: { more: (data.items || []).length >= 20 } };
-            }
-        }
-    });
-}
-
-function setHandledDepartments(list) {
-    var $sel = $("#addEditHandledDepartment").empty();
-    (list || []).forEach(function (d) {
-        $sel.append(new Option(d.DEPARTMENT_CODE + " - " + d.DEPARTMENT_NAME, d.DEPARTMENT_ID, true, true));
-    });
-    $sel.trigger("change");
-}
-
-function onAddPositionPrepare(row) {
-    gId = row.USERNAME;
-    setHandledDepartments([]);
-
-    $('#addEditUsernamePosition').prop('disabled', true);
-    $('#addEditUsernamePosition').val(gId);
-
-    $.ajax({
-        type: "POST",
-        url: userConfig.urls.positionGetByKey,
-        async: false,
-        data: {
-            USERNAME: gId
-        },
-        success: function (result) {
-            if (result.status == true) {
-                setHandledDepartments(result.handled);
-                if (result.data != null) {
-                    var data = result.data;
-                    var mode = result.mode;
-
-                    if (mode == "multiple") {
-                        //set division multiple
-                        $("#rowDivisionMultiple").show();
-                        $("#addEditDivisionMultiple").val([]).trigger('change');
-                       
-                        $("#rowDivision").hide();
-                        $('#addEditDivision').prop('disabled', true);
-
-                        if (data[0].POSITION_ID != null) {
-                            $('#addEditPosition').select2("trigger", "select", { data: { id: data[0].POSITION_ID, text: data[0].POSITION_NAME } });
-                        }
-
-                        var select2 = $("#addEditDivisionMultiple");
-
-                        select2.val(null).trigger('change');
-                        console.log(data)
-
-                        data.forEach((item, index) => {
-                            const divisionID = item.DIVISION;
-                            const divisionIDName = item.DIVISION + ' - ' + item.DIVISION_NAME;
-
-                            var option = new Option(divisionIDName, divisionID, true, true);
-                            $('#addEditDivisionMultiple').append(option).trigger('change');
-                        });
-
-                    } else {
-                        //set data normal
-                        $("#rowDivisionMultiple").hide();
-                        $("#addEditDivisionMultiple").val([]).trigger('change');
-
-                        $("#rowDivision").show();
-
-                        if (data.POSITION_ID != null) {
-                            $('#addEditPosition').select2("trigger", "select", { data: { id: data.POSITION_ID, text: data.POSITION_NAME } });
-                        }
-
-                        if (data.DIVISION != null) {
-                            $('#addEditDivision').select2("trigger", "select", { data: { id: data.DIVISION, text: data.DIVISION + " - " + data.DIVISION_NAME } });
-                        }
-
-                        if (data.DEPARTMENT_ID != null) {
-                            $('#addEditDepartment').select2("trigger", "select", { data: { id: data.DEPARTMENT_ID, text: data.DEPARTMENT_NAME } });
-                        }
-
-                        if (data.SECTION_ID != null) {
-                            $('#addEditSection').select2("trigger", "select", { data: { id: data.SECTION_ID, text: data.SECTION_NAME } });
-                        }
-                    }
-                } else {
-                    //Set data kosong
-                    $("#rowDivision").show();
-                    $("#rowDivisionMultiple").hide();
-                    $("#addEditDivisionMultiple").val([]).trigger('change');
-
-                    $('#addEditPosition').val("").trigger("change");
-
-                    $('#addEditPosition').prop('disabled', false);
-                    $('#addEditDepartment').prop('disabled', true);
-                }
-            } else {
-                showErrorMesgGrowl(result.message);
-            }
-        },
-        error: function (result) {
-            //popUpProgressHide();
-            showErrorMesgGrowl(result);
-        }
-    });
-
-    $("#modalAddEditPosition").modal();
-    $('#modalAddEditPosition').on('shown.bs.modal', function () {
-        $('#addEditUsernamePosition').focus();
-    });
-}
-
-function confirmAddEditPositionData() {
-    showConfirmMesg("Are you sure you want to continue process?", addEditPositionData, "Confirmation");
-}
-
-function addEditPositionData() {
-    $.ajax({
-        type: "POST",
-        url: userConfig.urls.addEditPosition,
-        dataType: 'json',
-        traditional: true,
-        data: {
-            screenMode: gScreenMode,
-            USERNAME: $('#addEditUsernamePosition').val(),
-            POSITION_ID: $('#addEditPosition').val(),
-            DIVISION: $('#addEditDivision').val(),
-            arrDivision: $("#addEditDivisionMultiple").val(),
-            DEPARTMENT_ID: $('#addEditDepartment').val(),
-            SECTION_ID: $('#addEditSection').val(),
-            arrHandledDepartment: $("#addEditHandledDepartment").val() || []
-        },
-        success: function (result) {
-            //popUpProgressHide();
-            if (result.status == true) {
-                showSuccessMesgGrowl(result.message);
-                onSearch();
-                $("#modalAddEditPosition").modal('hide');
-            }else {
-               showErrorMesgGrowl(result.message);
-            }
-        },
-        error: function (result) {
-            //popUpProgressHide();
             showErrorMesgGrowl(result);
         }
     });

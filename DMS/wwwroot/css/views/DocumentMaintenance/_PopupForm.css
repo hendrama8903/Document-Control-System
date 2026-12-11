@@ -613,7 +613,7 @@
     overflow: visible;
     padding: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);   /* left wider (2026-11-19): Basic Information has four fields in one row */
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);   /* left a little wider: Basic Information has four fields in one row (1.35 -> 1.1 on 2026-11-27, Organization names were cut off) */
     gap: 12px;
     align-items: start;
 }
@@ -813,16 +813,17 @@
 #modalAddEdit .adf-ap-node.done .adf-ap-dot { border-color: #1D9E6C; background: #1D9E6C; color: #fff; }
 #modalAddEdit .adf-ap-node.skip .adf-ap-dot { border: 2px dashed #C0C8D2; color: #98A2B3; }
 #modalAddEdit .adf-ap-node.missing .adf-ap-dot { border-color: #D92D20; background: #D92D20; color: #fff; }
-#modalAddEdit .adf-ap-role { font-size: 11px; font-weight: 600; color: #667085; }
 #modalAddEdit .adf-ap-name { font-size: 12.5px; font-weight: 700; color: #101828; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#modalAddEdit .adf-ap-pos { font-size: 11.5px; color: #667085; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#modalAddEdit .adf-ap-node.skip .adf-ap-name, #modalAddEdit .adf-ap-node.skip .adf-ap-pos { color: #98A2B3; font-weight: 500; }
+#modalAddEdit .adf-ap-role { font-size: 11.5px; color: #667085; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#modalAddEdit .adf-ap-opt { font-size: 10.5px; font-weight: 600; color: #98A2B3; }
+#modalAddEdit .adf-ap-node.skip .adf-ap-name { color: #98A2B3; font-weight: 500; }
 #modalAddEdit .adf-ap-node.missing .adf-ap-name { color: #B42318; }
-#modalAddEdit .adf-ap-badges { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
-#modalAddEdit .adf-ap-badge { font-size: 10px; font-weight: 700; padding: 0 7px; border-radius: 999px; line-height: 17px; }
-#modalAddEdit .adf-ap-badge.done { background: #ECFDF3; color: #027A48; }
-#modalAddEdit .adf-ap-badge.req { background: #FEF3F2; color: #B42318; }
-#modalAddEdit .adf-ap-badge.final { background: #EFF5FF; color: #1C3FA6; }
+/* simple look (2026-11-27): plain white card, workflow kind as quiet text */
+#modalAddEdit .adf-approval-preview:not(.has-error) { background: #fff; }
+#modalAddEdit .adf-ap-kind { font-size: 11px; font-weight: 500; color: #98A2B3; }
+#modalAddEdit .adf-ap-count::after { content: "·"; margin-left: 8px; color: #C0C8D2; }
+#modalAddEdit .adf-ap-dot { width: 22px; height: 22px; margin-bottom: 8px; }
+#modalAddEdit .adf-ap-node:not(:last-child)::after { top: 10px; left: 28px; }
 
 
 /* one-row Basic Information (2026-11-19): compact Auto / Manual next to the Document No label */
@@ -831,6 +832,10 @@
 
 /* Document No label and Auto / Manual on one line */
 .adf-docno-head .control-label { white-space: nowrap; }
+/* the head row replaces the label: give it the label's gap, so the field lines up with System / Type / Date
+   (it sat 3-4px higher, Hendra 2026-11-26) */
+#modalAddEdit .adf-docno-head { margin-bottom: 3px; min-height: 18px; }
+#modalAddEdit.adf-page .adf-docno-head { margin-bottom: 4px; }
 #addEditNumberingModeGroup { display: inline-flex; align-items: center; white-space: nowrap; flex: none; }
 #addEditNumberingModeGroup input[type=radio] { margin-right: 3px !important; }
 
@@ -847,3 +852,69 @@
 .parent-lookup-item .parent-lookup-pending { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: #FFFAEB; color: #B54708; font-size: 10.5px; font-weight: 600; }
 .select2-results__option--highlighted .parent-lookup-name,
 .select2-results__option--highlighted .parent-lookup-code { color: rgba(255, 255, 255, 0.9); }
+
+/* File check: a cell too narrow for its value (2026-11-27) - one card per field */
+#modalAddEdit .adf-filecheck .fc-card { display: block; padding: 10px 12px; margin-bottom: 6px; border-radius: 8px; background: #FFFAEB; border: 1px solid #FEDF89; color: #93370D; }
+#modalAddEdit .adf-filecheck .fc-card p { margin: 0; }
+#modalAddEdit .adf-filecheck .fc-title { display: flex; gap: 7px; align-items: flex-start; font-size: 12.5px; line-height: 1.4; }
+#modalAddEdit .adf-filecheck .fc-title i { color: #DC6803; margin-top: 2px; }
+#modalAddEdit .adf-filecheck .fc-title b { color: #7A2E0E; }
+#modalAddEdit .adf-filecheck .fc-sub { margin: 3px 0 0 20px !important; font-size: 12px; color: #B54708; line-height: 1.45; }
+#modalAddEdit .adf-filecheck .fc-sheets { display: block; color: #DC6803; font-size: 11.5px; }
+#modalAddEdit .adf-filecheck .fc-fix { margin: 6px 0 0 20px; font-size: 12px; }
+#modalAddEdit .adf-filecheck .fc-fix summary { cursor: pointer; font-weight: 600; color: #B54708; width: max-content; }
+#modalAddEdit .adf-filecheck .fc-fix ul { margin: 4px 0 0; padding-left: 18px; color: #7A2E0E; line-height: 1.5; }
+#modalAddEdit .adf-filecheck .fc-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 20px !important; }
+#modalAddEdit .adf-filecheck .fc-btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid #FEC84B; background: #fff; color: #93370D; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+#modalAddEdit .adf-filecheck .fc-btn:hover { background: #FEF0C7; }
+#modalAddEdit .adf-filecheck .fc-btn:disabled { opacity: .6; cursor: wait; }
+#modalAddEdit .adf-filecheck .fc-foot { margin: 0 0 6px; font-size: 11.5px; color: #667085; }
+
+/* File without DCS_ markers (2026-12-10): green = Save adds them, red = Save refuses the file */
+#modalAddEdit .adf-filecheck .fc-card.fc-ok { background: #ECFDF3; border-color: #ABEFC6; color: #067647; }
+#modalAddEdit .adf-filecheck .fc-ok .fc-title i { color: #17B26A; }
+#modalAddEdit .adf-filecheck .fc-ok .fc-title b, #modalAddEdit .adf-filecheck .fc-ok .fc-fix ul { color: #054F31; }
+#modalAddEdit .adf-filecheck .fc-ok .fc-sub, #modalAddEdit .adf-filecheck .fc-ok .fc-fix summary { color: #067647; }
+#modalAddEdit .adf-filecheck .fc-ok .fc-sheets { display: inline; color: #079455; }
+#modalAddEdit .adf-filecheck .fc-ok .fc-btn { border-color: #75E0A7; color: #067647; }
+#modalAddEdit .adf-filecheck .fc-ok .fc-btn:hover { background: #DCFAE6; }
+#modalAddEdit .adf-filecheck .fc-card.fc-bad { background: #FEF3F2; border-color: #FECDCA; color: #B42318; }
+#modalAddEdit .adf-filecheck .fc-bad .fc-title i { color: #F04438; }
+#modalAddEdit .adf-filecheck .fc-bad .fc-title b, #modalAddEdit .adf-filecheck .fc-bad .fc-fix ul, #modalAddEdit .adf-filecheck .fc-missing { color: #7A271A; }
+#modalAddEdit .adf-filecheck .fc-bad .fc-sub, #modalAddEdit .adf-filecheck .fc-bad .fc-fix summary { color: #B42318; }
+#modalAddEdit .adf-filecheck .fc-bad .fc-sheets { display: inline; color: #D92D20; }
+#modalAddEdit .adf-filecheck .fc-bad .fc-btn { border-color: #FDA29B; color: #B42318; }
+#modalAddEdit .adf-filecheck .fc-bad .fc-btn:hover { background: #FEE4E2; }
+#modalAddEdit .adf-filecheck .fc-missing { margin: 4px 0 0 20px; padding-left: 18px; font-size: 12px; line-height: 1.5; }
+
+/* Checks section in the left column (2026-11-27): shown only when the file check or the
+   revision impact has something to say */
+#modalAddEdit .adf-checks:not(:has(> .adf-insight:not(:empty):not([style*="none"]), > .adf-filecheck:not(:empty):not([style*="none"]))) { display: none; }
+#modalAddEdit .adf-checks .adf-checks-icon { width: 22px; height: 22px; border-radius: 50%; background: #FEF0C7; color: #B54708; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; }
+#modalAddEdit .adf-checks .adf-filecheck { margin-top: 0; }
+#modalAddEdit .adf-checks .adf-insight + .adf-filecheck { margin-top: 8px; }
+
+/* ---------- New Document page: one page scroll, Save always in view (2026-11-27) ----------
+   The fields used to scroll inside the card (fixed height + overflow); that inner scroll could
+   freeze once the approval flow appeared. Now the page itself scrolls and Cancel / Save stick to
+   the bottom of the window while the card is longer than the screen. */
+#modalAddEdit.adf-page .modal-content { min-height: calc(100vh - 141px); }   /* top bar 64 + page padding 24 + 32 + a 20px line below the card */
+#modalAddEdit.adf-page .adf-page-toolbar,
+#modalAddEdit.adf-page .modal-footer { flex: none; }
+#modalAddEdit.adf-page .adf-body { flex: 1 1 auto; }
+#modalAddEdit.adf-page .modal-footer {
+    position: sticky; bottom: 0; z-index: 5;
+    background: #fff; border-top: 1px solid #EEF1F4;
+}
+
+/* Basic Information: four fields in one row. With the side menu open the Document Type label wrapped
+   and pushed its field down (2026-12-07): smaller gaps, and System gives some width to the others */
+#adfSectionDocType .form-group > .control-label { white-space: nowrap; }
+@media (min-width: 992px) {
+    #adfSectionDocType > .row { margin-left: -8px; margin-right: -8px; }
+    #adfSectionDocType > .row > .form-group { padding-left: 8px; padding-right: 8px; }
+    #adfSectionDocType > .row > .form-group:nth-child(1) { width: 18%; }   /* System */
+    #adfSectionDocType > .row > .form-group:nth-child(2) { width: 24%; }   /* Document Type */
+    #adfSectionDocType > .row > .form-group:nth-child(3) { width: 24%; }   /* Date */
+    #adfSectionDocType > .row > .form-group:nth-child(4) { width: 34%; }   /* Document No */
+}

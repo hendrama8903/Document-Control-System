@@ -188,7 +188,18 @@ $(document).ready(function () {
                         return;
                     }
 
-                    $("<span>").addClass(pillClass).html('<i class="fa ' + icon + '"></i> ' + row.STATUS_VAL).appendTo(container);
+                    var $pill = $("<span>").addClass(pillClass).html('<i class="fa ' + icon + '"></i> ' + row.STATUS_VAL).appendTo(container);
+
+                    // Rejected with a reason: the pill opens the rejection card (2026-12-09)
+                    if (row.STATUS == 3 && $.trim(row.REMARKS || "")) {
+                        $pill.addClass("p4d-pill-reason").attr({ title: "Reason: " + row.REMARKS, role: "button", tabindex: 0 })
+                            .append(' <i class="fa fa-commenting-o"></i>')
+                            .on("click keydown", function (e) {
+                                if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+                                e.preventDefault(); e.stopPropagation();
+                                p4dShowRejection(row, $pill);
+                            });
+                    }
                 }
             },
             {
@@ -514,6 +525,11 @@ function openRowActionMenu($btn, row) {
     view.push(p4dMenuItem("dp-menu-history", "fa-file-text", "Activity Log", function () {
         onclickLog(row.DOCUMENT_TRANSACTION_ID);
     }));
+    if (status == 3) {
+        view.push(p4dMenuItem("dp-menu-reject", "fa-commenting-o", "Rejection Reason", function () {
+            p4dShowRejection(row, null);
+        }));
+    }
 
     // ---- Process (status flow: Draft 0 -> Checking 1 -> Accepted 2 -> Sent 5 / Partially Sent 6) ----
     if (gCanReceive && status == 0) {
@@ -632,8 +648,8 @@ function buildAcceptanceDetailGrid() {
         searchPanel: { visible: true, width: "100%", placeholder: "Search department..." },
         groupPanel: { visible: false },
         grouping: { autoExpandAll: true },
-        paging: { pageSize: 20 },
-        pager: { visible: true, displayMode: "compact", showInfo: true },
+        paging: { pageSize: 25 },
+        pager: { visible: true, displayMode: "compact", showPageSizeSelector: true, allowedPageSizes: DMS_PAGE_SIZES, showInfo: true },
         noDataText: "No distribution target for this document yet.",
         columns: [
             {
@@ -701,7 +717,7 @@ var DepartmentCollection = [];
 var selectedDistributionIds = [];
 
 $(document).ready(function () {
-    setDataSelect2("addEditDocumentNo", p4dMaintenanceConfig.urls.documentMaintenanceGetDocumentCodeLoginBased, "- Choose -");
+    rgInitDocumentPicker();
 
     $("#btn_add").on("click", function () {
         onAddPrepare();
@@ -712,7 +728,7 @@ $(document).ready(function () {
     });
 
     $("#btn_okApproveReject").on("click", function () {
-        receiveRejectData();
+        pdConfirm();
     });
 
     //$("#btn_saveEdit").on("click", function () {
@@ -731,176 +747,10 @@ $(document).ready(function () {
         onDownload();
     });
 
-    $("#btn_addDistribution").on("click", function () {
-        onAddDistributionPrepare();
-    });
-
-    $("#btn_editDistribution").on("click", function () {
-        resetDistribution();
-        onEditDistributionPrepare();
-    });
-
-    $("#btn_saveDistribution").on("click", function () {
-        confirmAddEditDistributionData();
-    });
-
-    $("#btn_deleteDistribution").on("click", function () {
-        onDeleteDistributionPrepare();
-    });
-
-    $("#btn_cancelDistribution").on("click", function () {
-        resetDistribution();
-    });
 });
 
+// close buttons of the history / log popups (the distribution grid it reset is gone, 2026-11-26)
 function onclickClose() {
-    $('#datagridDistribution').DataTable({
-        "bDestroy": true
-    });
-}
-
-function onclickDistribution(documentTransactionId) {
-    gDocumentTransactionId = documentTransactionId
-
-    $('#modalDistribution-title').html("Document Distribution");
-    $('#distributionDocumentId').val(gDocumentTransactionId);
-
-    $("#btn_addDistribution").hide();
-    $("#btn_deleteDistribution").hide();
-
-    openDistributionModal();
-}
-
-function onDistributionPrepare() {
-    var row = getSelectedRowData();
-    if (row == null) {
-        return;
-    }
-
-    gDocumentCtrlId = row.DOCUMENT_CTRL_ID;
-    gDocumentTransactionId = row.DOCUMENT_TRANSACTION_ID;
-    gStatus = row.STATUS;
-    gDepartmentId = row.DEPARTMENT_ID;
-
-    $('#modalDistribution-title').html("Document Distribution");
-    $('#distributionDocumentId').val(gDocumentTransactionId);
-
-    $("#btn_addDistribution").show();
-    $("#btn_deleteDistribution").show();
-
-    openDistributionModal();
-}
-
-function openDistributionModal() {
-    setButtonState("#btn_addDistribution");
-
-    $("#datagridDistribution").dataTable().fnDestroy();
-    $('#datagridDistribution').DataTable({
-        "ordering": false,
-        "oLanguage": { "sEmptyTable": "Data not found." },
-        "dom": "<t><r><'row mt-10'<'col-lg-2'i><'col-lg-1'><'col-lg-5'l><'col-lg-4'p>>",
-        "processing": true,
-        "serverSide": true,
-        "ajax": {
-            "url": p4dMaintenanceConfig.urls.searchDocumentApproval,
-            "type": "POST",
-            "datatype": "json",
-            "data": function (d) {
-                d.DOCUMENT_TRANSACTION_ID = $("#distributionDocumentId").val()
-            },
-        },
-        "columnDefs": [
-            {
-                "targets": [0],
-                "className": "text-center",
-            },
-            {
-                "targets": [1],
-                "className": "text-center",
-            },
-            {
-                "targets": [2],
-                "className": "text-left",
-            },
-            {
-                "targets": [3],
-                "className": "text-left",
-            },
-            {
-                "targets": [4],
-                "className": "text-right",
-            }
-            ,
-            {
-                "targets": [5],
-                "className": "text-center",
-            }
-        ],
-        "columns": [
-            {
-                "render": function (data, type, row) {
-                    return '<input class="grid-checkbox grid-checkbox-dist form-check-input" type="checkbox" name="chkRowDistribution" data-id="' + row["DISTRIBUTION_ID"] + '" data-status="' + row["STATUS"] + '" style="cursor: pointer;" > ';
-                }
-            },
-            {
-                render: function (data, type, row, meta) {
-                    return meta.row + meta.settings._iDisplayStart + 1;
-                }
-            },
-            {
-                render: function (data, type, row) {
-                    return row["DIVISION"] + " - " + row["DIVISION_NAME"];
-                }
-            },
-            {
-                render: function (data, type, row) {
-                    return row["DEPARTMENT_CODE"] + " - " + row["DEPARTMENT_NAME"];
-                }
-            },
-            { "data": "DATE", "name": "DATE" },
-            {
-                render: function (data, type, row) {
-                    if (row["STATUS"] != 1) {
-                        return '<span class="label label-danger">' + row["STATUS_DISPLAY"] + '</span>';
-                    }
-
-                    // Sent, but only shows "Accepted" once this department has
-                    // clicked Accepted in UserDashboard (request Hendra 2026-08-13).
-                    if (row["ACCEPTED_FLAG"] == 1) {
-                        return '<span class="label label-success">Accepted</span>';
-                    }
-                    return '<span class="label label-warning">Waiting Acceptance</span>';
-                }
-            },
-        ],
-        "fnDrawCallback": function (oSettings) {
-            $('#datagridDistribution tbody > tr').removeClass('selected');
-            $('.grid-checkbox-dist').not(this).prop('checked', false);
-
-            //setGridButtonState("#btn_editDistribution");
-            setGridButtonState("#btn_deleteDistribution");
-
-            $("th").removeClass('sorting_asc');
-        }
-    });
-
-    $("#datagridDistribution").on("click", "tbody tr", function (e) {
-        if (event.target.type !== 'checkbox') {
-            $(':checkbox', this).trigger('click');
-        }
-    });
-
-    $("#datagridDistribution").on('change', "input[type='checkbox']", function (e) {
-        // $('#datagridDistribution tbody > tr').removeClass('selected');
-        // $('.grid-checkbox-dist').not(this).prop('checked', false);
-
-        $(this).is(":checked") ? $(this).closest('tr').addClass('selected') : $(this).closest('tr').removeClass('selected');
-
-        //setGridButtonState("#btn_editDistribution");
-        setGridButtonState("#btn_deleteDistribution");
-    });
-
-    $("#modalDistribution").modal();
 }
 
 function onDownload() {
@@ -919,33 +769,13 @@ function setButtonState(id) {
             ? false : true);
 }
 
-function setGridButtonState(id) {
-    // Distribusi yang sudah Sent (STATUS=1) tidak boleh dihapus (lihat
-    // sp_P4DMaintenance_DeleteDistribution) - kalau salah satu baris yang
-    // dicentang sudah Sent, tombol Delete langsung nonaktif di sini juga,
-    // tidak perlu tunggu error dari server (request Hendra 2026-08-15).
-    var hasSentSelected = false;
-    $("[name='chkRowDistribution']:checked").each(function () {
-        if ($(this).data("status") == 1) hasSentSelected = true;
-    });
-
-    $(id).prop("disabled",
-        ($("[name='chkRowDistribution']:checked").length >= 1
-            && (gStatus != 4 && gStatus != 3)
-            && !hasSentSelected
-        )
-            ? false : true);
-}
-
-function onSearchDistribution() {
-    $("#datagridDistribution").DataTable().ajax.reload();
-    $("#btn_editDistribution").prop("disabled", true);
-    $("#btn_deleteDistribution").prop("disabled", true);
-}
-
 function onAddPrepare() {
     gScreenMode = 'ADD';
-    $('#modal-title').html("New Registration");
+    $('#modal-title').text("Register Document");
+    $('#modal-sub').text("Choose an approved document to register it for hardcopy distribution.");
+    $('#btn_save_text').text("Register");
+    $('.rg-pick-hint, #rgNext').show();
+    rgShowDocument(null);
     $('#addEditDocumentNo').val("").trigger("change");;
     $('#addEditDocumentId').val("");
     $('#addEditDocumentName').val("");
@@ -969,197 +799,123 @@ function onAddPrepare() {
 
 }
 
-function onAddDistributionPrepare() {
-    gScreenMode = 'ADD';
-    $('#modalAddEditDistribution-title').html("New Distribution");
-
-    getDivision();
-
-    $("#modalAddEditDistribution").modal();
-}
-
-function getDivision() {
-    var row = getSelectedRowData();
-    if (row != null) {
-        gDocumentTransactionId = row.DOCUMENT_TRANSACTION_ID;
+$("#addEditDocumentNo").change(function () {
+    // Edit shows the registration it was opened with (onEditPrepare); the value here is a code
+    if (gScreenMode == "EDIT") return;
+    var id = $("#addEditDocumentNo").val();
+    if (!id || id === "null") {
+        $('#addEditDocumentId, #addEditDocumentName, #addEditRevision, #addEditDivision, #addEditDepartment').val("");
+        rgShowDocument(null);
+        return;
     }
-
-    popUpProgressShow();
     $.ajax({
         type: "POST",
-        url: p4dMaintenanceConfig.urls.departmentMasterSearchByDistribution,
+        url: p4dMaintenanceConfig.urls.getDataByDocumentNo,
         async: false,
         data: {
-            DOCUMENT_TRANSACTION_ID: gDocumentTransactionId
+            DOCUMENT_TRANSACTION_ID: id
         },
         success: function (result) {
-            if (result.status == true) {
+            if (result.status == true && result.data) {
                 var data = result.data;
-
-                DepartmentCollection = [];
-
-                $.each(result.data, function (index, item) {
-                    if (item.STATUS_EXIST == true) {
-                        var dtl = new Object();
-
-                        dtl.DOCUMENT_TRANSACTION_ID = parseInt(gDocumentTransactionId, 10);
-                        dtl.DEPARTMENT_ID = String(item.DEPARTMENT_ID);
-                        DepartmentCollection.push(dtl);
-                    }
-                });
-
-                $("#divisionGrid").dataTable().fnDestroy();
-                $('#divisionGrid').DataTable({
-                    "ordering": false,
-                    "oLanguage": { "sEmptyTable": "Data not found." },
-                    "scrollCollapse": false,
-                    //"lengthMenu": [5, 10, 25, 50], // Set the available page lengths
-                    //"pageLength": 5, // Set the initial page length
-                    //"info": false,
-                    //"scrollY": '200px',
-                    //"scrollX": true,
-                    //"processing": true,
-                    "data": data,
-                    "columnDefs": [
-                        {
-                            "targets": [0],
-                            "className": "text-center",
-                        },
-                        {
-                            "targets": [1],
-                            "className": "text-center",
-                        }
-                    ],
-                    "columns": [
-                        {
-                            "render": function (data, type, row, meta) {
-                                let num = meta.row + meta.settings._iDisplayStart + 1;
-                                if (row.STATUS_EXIST == true) {
-                                    return '<input class="grid-checkbox-poup grid-checkbox-body-popup form-check-input" type="checkbox" name="chkRowPopup" id="chkRow_' + num + '" data-id="' + row["DEPARTMENT_ID"] + '" style = "cursor: pointer;" checked> '
-                                        + '<input type="hidden" id="rowDepartmentId_' + num + '" value="' + row["DEPARTMENT_ID"] + '">';
-                                } else {
-                                    return '<input class="grid-checkbox-poup grid-checkbox-body-popup form-check-input" type="checkbox" name="chkRowPopup" id="chkRow_' + num + '" data-id="' + row["DEPARTMENT_ID"] + '" style = "cursor: pointer;" > '
-                                        + '<input type="hidden" id="rowDepartmentId_' + num + '" value="' + row["DEPARTMENT_ID"] + '">';
-                                }
-                            }
-                        },
-                        {
-                            render: function (data, type, row, meta) {
-                                return meta.row + meta.settings._iDisplayStart + 1;
-                            }
-                        },
-                        { "data": "DIVISION", "name": "DIVISION" },
-                        { "data": "DEPARTMENT_CODE_NAME", "name": "DEPARTMENT_CODE_NAME" }
-                    ],
-                    rowCallback: function (row, data) {
-                        $.each(DepartmentCollection, function (index, item) {
-                            if (item.DEPARTMENT_ID == data.DEPARTMENT_ID) {
-                                $(row).addClass('selected');
-                            }
-                        });
-                    }
-                });
-
-                $('#modalAddEdit').on('shown.bs.modal', function () {
-                    $("#divisionGrid").DataTable().columns.adjust().draw();
-                });
-
-                $("#divisionGrid").off("click", "tbody tr").on("click", "tbody tr", function (e) {
-                    if (event.target.type !== 'checkbox') {
-                        $(':checkbox', this).trigger('click');
-                    }
-                });
-
-                $("#divisionGrid").on('change', "input[type='checkbox']", function (e) {
-                    var selectedDepartmentId = $(this).attr('data-id');
-
-                    if ($(this).is(":checked")) {
-                        $(this).closest('tr').addClass('selected')
-                        if (selectedDepartmentId != null && selectedDepartmentId != "") {
-
-                            const doesExist = DepartmentCollection.some(obj => obj.DEPARTMENT_ID == selectedDepartmentId);
-
-                            if (!doesExist) {
-                                var dtl = new Object();
-
-                                dtl.DOCUMENT_TRANSACTION_ID = parseInt(gDocumentTransactionId, 10);
-                                dtl.DEPARTMENT_ID = selectedDepartmentId;
-                                DepartmentCollection.push(dtl);
-                            }
-                        }
-                    } else {
-                        $(this).closest('tr').removeClass('selected')
-                        if (selectedDepartmentId != null && selectedDepartmentId != "") {
-                            selectedDepartmentId = $(this).attr('data-id');
-
-                            DepartmentCollection = DepartmentCollection.filter(obj => obj.DEPARTMENT_ID !== selectedDepartmentId);
-                        }
-                    }
-                });
-
-                $("#checkallDivision").click(function () {
-                    $("#divisionGrid input[type='checkbox']").prop('checked', $("#checkallDivision").is(":checked"));
-                    $("#divisionGrid input[type='checkbox']").trigger('change');
-
-                    if (!$(this).is(":checked")) {
-                        DepartmentCollection = [];
-                    }
-                });
-
-                popUpProgressHide();
+                $("#addEditDocumentName").val(data.DOCUMENT_TRANSACTION_NAME);
+                $("#addEditRevision").val(data.REVISION);
+                $("#addEditDivision").val(data.DIVISION + " - " + data.DIVISION_NAME);
+                $("#addEditDepartment").val(data.DEPARTMENT_CODE + " - " + data.DEPARTMENT_NAME);
+                rgShowDocument(data, result.system);
             } else {
-                popUpProgressHide();
-                showErrorMesgGrowl(result.message);
+                rgShowDocument(null);
+                showErrorMesgGrowl(result.message || "The document could not be loaded.");
             }
         },
         error: function (result) {
-            popUpProgressHide();
             showErrorMesgGrowl(result);
+        }
+    });
+});
+
+// ---------------------------------------------------------------- Register Document (2026-11-26)
+
+function rgEsc(v) {
+    return $("<div>").text(v == null ? "" : String(v)).html();
+}
+
+// Document picker: search by number or title, two-line results (number + rev, title + department).
+function rgInitDocumentPicker() {
+    function render(item) {
+        if (!item.id || item.loading) return item.text;
+        var rev = item.revision != null && item.revision !== "" ? '<span class="rg-opt-rev">Rev. ' + rgEsc(item.revision) + '</span>' : "";
+        var sub = [item.name, item.department].filter(Boolean).join(" · ");
+        return $('<div class="rg-opt"><div class="rg-opt-code">' + rgEsc(item.text) + rev + '</div>' +
+            (sub ? '<div class="rg-opt-name">' + rgEsc(sub) + '</div>' : "") + '</div>');
+    }
+    $("#addEditDocumentNo").select2({
+        ajax: {
+            url: p4dMaintenanceConfig.urls.documentMaintenanceGetDocumentCodeLoginBased,
+            dataType: "json",
+            delay: 250,
+            data: function (params) { return { q: params.term, pageLimit: 10, page: params.page }; },
+            processResults: function (data) {
+                return {
+                    results: $.map(data.items || [], function (item) {
+                        return { id: item.id, text: item.text, name: item.name, revision: item.revision, department: item.department };
+                    }),
+                    pagination: { more: !!data.more }
+                };
+            }
+        },
+        allowClear: true,
+        placeholder: "Search by document number or title...",
+        width: "100%",
+        templateResult: render,
+        templateSelection: function (item) {
+            if (!item.id) return item.text;
+            return item.revision != null && item.revision !== "" ? item.text + "  ·  Rev. " + item.revision : item.text;
         }
     });
 }
 
-$("#addEditDocumentNo").change(function () {
-    if ($('#addEditDocumentNo').val() !== null || $('#addEditDocumentNo').val() !== 'null') {
-        $.ajax({
-            type: "POST",
-            url: p4dMaintenanceConfig.urls.getDataByDocumentNo,
-            async: false,
-            data: {
-                DOCUMENT_TRANSACTION_ID: $("#addEditDocumentNo").val()
-            },
-            success: function (result) {
-                if (result.status == true) {
-                    var data = result.data;
-                    $("#addEditDocumentName").val(data.DOCUMENT_TRANSACTION_NAME);
-                    $("#addEditRevision").val(data.REVISION);
-                    $("#addEditDivision").val(data.DIVISION + " - " + data.DIVISION_NAME);
-                    $("#addEditDepartment").val(data.DEPARTMENT_CODE + " - " + data.DEPARTMENT_NAME);
-                } else {
-                    showErrorMesgGrowl(result.message);
-                }
-            },
-            error: function (result) {
-                //popUpProgressHide();
-                showErrorMesgGrowl(result);
-            }
-        });
-    } else {
-        s
-        $('#addEditDocumentId').val("");
-        $('#addEditDocumentName').val("");
-        $('#addEditRevision').val("");
-        $('#addEditDivision').val("");
-        $('#addEditDepartment').val("");
+// The read-only summary of the chosen document; null = the empty hint.
+function rgShowDocument(data, system) {
+    if (!data) {
+        $("#rgCard").hide();
+        $("#rgEmpty").show();
+        return;
     }
-});
+    $("#rgEmpty").hide();
+    $("#rgCode").text(data.DOCUMENT_CODE || "");
+    $("#rgRev").text(data.REVISION != null && data.REVISION !== "" ? "Rev. " + data.REVISION : "");
+    $("#rgStatus").text(data.STATUS_DISPLAY || "");
+    $("#rgName").text(data.DOCUMENT_TRANSACTION_NAME || data.DOCUMENT_NAME || "");
 
-function confirmAddEditData() {
-    showConfirmMesg("Are you sure you want to continue process?", addEditData, "Confirmation");
+    var category = [data.LEVEL_CODE != null ? "Level " + data.LEVEL_CODE : null, data.DOCUMENT_TYPE].filter(Boolean).join(" · ");
+    var facts = [
+        ["Division", data.DIVISION ? data.DIVISION + (data.DIVISION_NAME ? " - " + data.DIVISION_NAME : "") : null, true],
+        ["Department", data.DEPARTMENT_CODE ? data.DEPARTMENT_CODE + (data.DEPARTMENT_NAME ? " - " + data.DEPARTMENT_NAME : "") : null, true],
+        ["Category", category || null],
+        ["System", system || null],
+        ["Document date", data.DOCUMENT_DATE ? moment(data.DOCUMENT_DATE).format("DD MMM YYYY") : null],
+        ["Classification", data.CLASSIFIED_VAL || null]
+    ].filter(function (f) { return f[1]; });
+    $("#rgFacts").html(facts.map(function (f) {
+        return '<dt>' + rgEsc(f[0]) + '</dt><dd' + (f[2] ? ' class="rg-wide"' : "") + '>' + rgEsc(f[1]) + '</dd>';
+    }).join("")).toggle(facts.length > 0);
+
+    var canView = !!(data.FILE_PATH && data.DOCUMENT_TRANSACTION_ID);
+    $("#rgViewWrap").toggle(canView);
+    $("#rgView").off("click").on("click", function () {
+        dmsViewDocument(p4dMaintenanceConfig.urls.viewAttachment, data.FILE_PATH, data.DOCUMENT_TRANSACTION_ID, "1", data);
+    });
+    $("#rgCard").show();
 }
 
-function confirmAddEditDistributionData() {
-    showConfirmMesg("Are you sure you want to continue process?", addEditDistributionData, "Confirmation");
+function confirmAddEditData() {
+    if (gScreenMode == "ADD" && $("#addEditDocumentNo").val()) {
+        var code = $("#rgCode").text();
+        showConfirmMesg("Register document \"" + code + "\" for hardcopy distribution?", addEditData, "Confirmation", "Register", "Cancel");
+        return;
+    }
+    showConfirmMesg("Are you sure you want to continue process?", addEditData, "Confirmation");
 }
 
 function addEditData() {
@@ -1181,6 +937,7 @@ function addEditData() {
     if (gScreenMode == "ADD") {
         if (documentNo == null || documentNo == "null" || documentNo == "") {
             showErrorMesgGrowl("ERROR: Document No should not be blank");
+            dpMarkInvalid('#addEditDocumentNo');
             popUpProgressHide();
             isValid = "N";
         } else {
@@ -1216,6 +973,7 @@ function addEditData() {
     } else if (gScreenMode == "EDIT") {
         if (location == null || location == "null" || location == "") {
             showErrorMesgGrowl("ERROR: Location should not be blank");
+            dpMarkInvalid('#addEditLocation');
             popUpProgressHide();
             isValid = "N";
         } else {
@@ -1266,32 +1024,6 @@ function addEditData() {
     }
 }
 
-function addEditDistributionData() {
-    popUpProgressShow();
-
-    $.ajax({
-        type: "POST",
-        url: p4dMaintenanceConfig.urls.addEditDistribution,
-        contentType: 'application/json',
-        data: JSON.stringify(DepartmentCollection),
-        success: function (result) {
-            popUpProgressHide();
-            if (result.status == true) {
-                showSuccessMesgGrowl(result.message);
-                onSearchDistribution();
-                onSearch();
-                $("#modalAddEditDistribution").modal('hide');
-            } else {
-                showErrorMesgGrowl(result.message);
-            }
-        },
-        error: function (result) {
-            popUpProgressHide();
-            showErrorMesgGrowl(result);
-        }
-    });
-}
-
 $(document).on('change', '#addEditDocumentUpload', function (e) {
     ex = e;
 });
@@ -1323,19 +1055,6 @@ function onDeletePrepare() {
     showDangerConfirm(deleteMessage("Document Registration", row.DOCUMENT_CODE), deleteData, "Delete");
 }
 
-function onDeleteDistributionPrepare() {
-    selectedDistributionIds = [];
-
-    $("input[name='chkRowDistribution']").each(function () {
-        if ($(this).prop('checked')) {
-            // Store the data-id and data-status of checked checkboxes in arrays
-            selectedDistributionIds.push($(this).closest('tr').find(".grid-checkbox-dist:checked").attr('data-id'));
-        }
-    });
-
-    showDangerConfirm("Delete " + selectedDistributionIds.length + " selected distribution(s)? This cannot be undone.", deleteDistributionData, "Delete");
-}
-
 function onSendDistributionAllPrepare() {
     var row = getSelectedRowData();
     if (row == null) {
@@ -1362,35 +1081,6 @@ function deleteData() {
             if (result.status == true) {
                 showSuccessMesgGrowl(result.message);
                 onSearch();
-                popUpProgressHide();
-            } else {
-                showErrorMesgGrowl(result.message);
-                popUpProgressHide();
-            }
-        },
-        error: function (result) {
-            //popUpProgressHide();
-            showErrorMesgGrowl(result);
-            popUpProgressHide();
-        }
-    });
-}
-
-function deleteDistributionData() {
-    popUpProgressHide();
-    $.ajax({
-        type: "POST",
-        url: p4dMaintenanceConfig.urls.deleteDistributionMultiple,
-        dataType: 'json',
-        traditional: true,
-        data: {
-            distributionIds: selectedDistributionIds
-        },
-        success: function (result) {
-            //popUpProgressHide();
-            if (result.status == true) {
-                showSuccessMesgGrowl(result.message);
-                onSearchDistribution();
                 popUpProgressHide();
             } else {
                 showErrorMesgGrowl(result.message);
@@ -1434,29 +1124,215 @@ function sendDistributionAllData() {
     });
 }
 
-function onReceivePrepare() {
+// ---------------------------------------------------------------- Receive / Accept / Reject (2026-11-26)
+// One dialog (_ApproveRejectPopupForm): the step in the flow, the document to check the hardcopy
+// against, a receive note (optional) or a reject reason (required).
 
+var gPdMode = null, gPdRow = null, gPdFrom = null;
+
+function pdEsc(v) {
+    return $("<div>").text(v == null ? "" : String(v)).html();
+}
+
+function pdDate(v) {
+    return v ? moment(v).format("DD MMM YYYY HH:mm") : "";
+}
+
+function pdOpenProcess(mode, row) {
+    gPdRow = row;
+    gPdFrom = null;
+    gDocumentCtrlId = row.DOCUMENT_CTRL_ID;
+    gDocumentNo = row.DOCUMENT_CODE;
+
+    $("#pdCode").text(row.DOCUMENT_CODE || "");
+    $("#pdRev").text(row.REVISION != null && row.REVISION !== "" ? "Rev. " + row.REVISION : "");
+    $("#pdName").text(row.DOCUMENT_NAME || "");
+    $("#pdViewWrap").toggle(!!(row.FILE_PATH && row.DOCUMENT_TRANSACTION_ID));
+    $("#pdView").off("click").on("click", function () {
+        // with the QMS markup layer (2026-12-10): Document Control marks it up while checking
+        dmsViewDocument(p4dMarkupUrl(row), row.FILE_PATH, row.DOCUMENT_TRANSACTION_ID, "1", row);
+    }).html('<i class="fa fa-eye"></i> View document');
+    $("#pdMarkupInfo").hide();
+    pdRenderFacts(null);
+
+    $.ajax({
+        type: "POST",
+        url: p4dMaintenanceConfig.urls.processInfo,
+        data: { id: row.DOCUMENT_CTRL_ID },
+        success: function (result) { if (result && result.status) { pdRenderFacts(result); pdRenderMarkup(result); } }
+    });
+
+    pdSetMode(mode);
+    $("#modalApproveReject").modal();
+}
+
+// ---------- Rejection card (2026-12-09) ----------
+// Opened from the Rejected pill or Action > Rejection Reason; the card itself is shared with the
+// revision history (wwwroot/js/rejection-card.js, 2026-12-10).
+function p4dShowRejection(row, $anchor) {
+    var canDelete = gCanDelete && row.DEPARTMENT_ID == SESSION_DEPARTMENT_ID_LOGIN;
+    dmsRejectionCard({
+        anchor: $anchor,
+        code: row.DOCUMENT_CODE,
+        reason: row.REMARKS,
+        next: "Fix the document, then register it again.",
+        load: function (done) {
+            $.ajax({ type: "POST", url: p4dMaintenanceConfig.urls.processInfo, data: { id: row.DOCUMENT_CTRL_ID } })
+                .done(function (info) {
+                    if (info && info.status) done({ reason: info.rejectReason, by: info.rejectedBy, at: info.rejectedAt, markupCount: info.markupCount });
+                    else done({});
+                })
+                .fail(function () { done({}); });
+        },
+        onViewMarkup: row.FILE_PATH ? function () { dmsViewDocument(p4dMarkupUrl(row), row.FILE_PATH, row.DOCUMENT_TRANSACTION_ID, "1", row); } : null,
+        onDelete: canDelete ? function () { selectRowThen(row, onDeletePrepare); } : null
+    });
+}
+
+// ---------- QMS markup on the registration (2026-12-10) ----------
+var gPdMarkup = null;
+
+// the viewer URL with the markup layer of this registration
+function p4dMarkupUrl(row) {
+    return p4dMaintenanceConfig.urls.viewAttachment + "&markup=" + encodeURIComponent(row.DOCUMENT_CTRL_ID);
+}
+
+function pdRenderMarkup(info) {
+    gPdMarkup = info;
+    if (!info) return;
+    var n = info.markupCount || 0, pages = info.markupPages || 0;
+    $("#pdView").html(info.canMarkup
+        ? '<i class="fa fa-pencil-square-o"></i> Review & Markup' + (n ? ' <span class="pd-markup-count">' + n + '</span>' : "")
+        : '<i class="fa fa-eye"></i> View document' + (n ? ' <span class="pd-markup-count">' + n + ' markup' + (n === 1 ? "" : "s") + '</span>' : ""));
+    var text = n
+        ? (gPdMode == "reject"
+            ? n + " markup" + (n === 1 ? "" : "s") + " on " + pages + " page" + (pages === 1 ? "" : "s") + " will be sent to the registrant with this rejection."
+            : n + " markup" + (n === 1 ? "" : "s") + " on " + pages + " page" + (pages === 1 ? "" : "s") + " so far.")
+        : (info.canMarkup && gPdMode == "reject" ? "Tip: mark the wrong parts with Review & Markup; the registrant sees them with your reason." : "");
+    $("#pdMarkupInfo").html(text ? '<i class="fa fa-pencil-square-o"></i> ' + text : "").toggle(!!text);
+}
+
+// back from the viewer: the number of marks may have changed
+$(document).on("dms:docviewer-closed", function () {
+    if (!$("#modalApproveReject").hasClass("in") || !gPdRow) return;
+    $.ajax({ type: "POST", url: p4dMaintenanceConfig.urls.processInfo, data: { id: gPdRow.DOCUMENT_CTRL_ID } })
+        .done(function (result) { if (result && result.status) pdRenderMarkup(result); });
+});
+
+function pdRenderFacts(info) {
+    var row = gPdRow || {};
+    var facts = [];
+    var dept = row.DEPARTMENT_CODE ? row.DEPARTMENT_CODE + (row.DEPARTMENT_NAME ? " - " + row.DEPARTMENT_NAME : "") : row.DEPARTMENT_NAME;
+    if (dept) facts.push(["Department", pdEsc(dept)]);
+    if (info && info.registeredBy) {
+        facts.push(["Registered by", pdEsc(info.registeredBy) + (info.registeredAt ? ' <span class="pd-muted">· ' + pdEsc(pdDate(info.registeredAt)) + '</span>' : "")]);
+    }
+    if (info && info.receivedBy) {
+        facts.push(["Received by", pdEsc(info.receivedBy) + (info.receivedAt ? ' <span class="pd-muted">· ' + pdEsc(pdDate(info.receivedAt)) + '</span>' : "")]);
+        if (info.receiveNote) facts.push(["Receive note", '<span class="pd-note">' + pdEsc(info.receiveNote) + '</span>']);
+    }
+    $("#pdFacts").html(facts.map(function (f) { return "<dt>" + pdEsc(f[0]) + "</dt><dd>" + f[1] + "</dd>"; }).join(""));
+}
+
+var PD_MODES = {
+    receive: {
+        title: "Receive Hardcopy", sub: "Check that the hardcopy matches this registration.",
+        icon: "fa-inbox", step: 1, ok: "Receive", okIcon: "fa-check",
+        note: true, noteLabel: 'Note <span class="pd-optional">(optional)</span>', notePlaceholder: "e.g. received from ..., 2 binders",
+        after: "After receiving, the status becomes Checking and QMS accepts it next."
+    },
+    accept: {
+        title: "Accept Document", sub: "The hardcopy has been checked. Accept it so it can be distributed.",
+        icon: "fa-check-square-o", step: 2, ok: "Accept", okIcon: "fa-check",
+        note: false,
+        after: "After accepting, set the departments the copies are distributed to."
+    },
+    reject: {
+        title: "Return to Registrant", sub: "The hardcopy does not match, or the registration is not needed.",
+        icon: "fa-undo", step: 1, ok: "Reject", okIcon: "fa-ban", danger: true,
+        note: true, noteLabel: 'Reason <span class="text-red">*</span>', notePlaceholder: "Why is it returned? The registrant receives this reason by email.",
+        after: "The registration is rejected and the registrant is notified with your reason."
+    }
+};
+
+function pdSetMode(mode) {
+    var m = PD_MODES[mode];
+    gPdMode = mode;
+    gIsApproved = mode == "reject" ? "N" : "Y";
+
+    var $modal = $("#modalApproveReject");
+    $modal.toggleClass("is-reject", !!m.danger);
+    $("#modalApproveReject-title").text(m.title);
+    $("#pdSub").text(m.sub);
+    $("#pdHeadIcon").html('<i class="fa ' + m.icon + '"></i>');
+    $("#pdSteps li").each(function () {
+        var s = Number($(this).data("step"));
+        $(this).toggleClass("done", s < m.step).toggleClass("current", s === m.step);
+    });
+
+    $("#divRemarks").toggle(m.note).removeClass("is-invalid");
+    $("#pdRemarksLabel").html(m.noteLabel || "");
+    $("#addEditRemarks").val("").attr("placeholder", m.notePlaceholder || "");
+    $("#pdRemarksError").text("");
+    pdCount();
+    pdRenderMarkup(gPdMarkup);
+    $("#labelConfirmation").text(m.after);
+
+    $("#pdOkText").text(m.ok);
+    $("#btn_okApproveReject").toggleClass("is-danger", !!m.danger)
+        .find("i").attr("class", "fa " + m.okIcon);
+
+    // Receive -> "Return to registrant..." (when allowed); Reject opened from Receive -> back
+    var $switch = $("#pdSwitch").removeClass("is-back").off("click");
+    if (mode == "receive" && gCanReject) {
+        $switch.html('<i class="fa fa-undo"></i> Return to registrant...').on("click", function () { gPdFrom = "receive"; pdSetMode("reject"); });
+    } else if (mode == "reject" && gPdFrom == "receive") {
+        $switch.addClass("is-back").html('<i class="fa fa-arrow-left"></i> Back to receive').on("click", function () { gPdFrom = null; pdSetMode("receive"); });
+    } else {
+        $switch.empty();
+    }
+
+    $("#modalApproveReject").off("shown.bs.modal.pd").on("shown.bs.modal.pd", function () {
+        if (mode == "reject") $("#addEditRemarks").trigger("focus");
+        else $("#btn_okApproveReject").trigger("focus");
+    });
+    if ($modal.hasClass("in") && mode == "reject") $("#addEditRemarks").trigger("focus");
+}
+
+function pdCount() {
+    $("#pdRemarksCount").text(($("#addEditRemarks").val() || "").length + " / 200");
+}
+
+$(document).on("input", "#addEditRemarks", function () {
+    pdCount();
+    $("#divRemarks").removeClass("is-invalid");
+    $("#pdRemarksError").text("");
+});
+
+function pdConfirm() {
+    if (gPdMode == "reject" && !$.trim($("#addEditRemarks").val())) {
+        $("#divRemarks").addClass("is-invalid");
+        $("#pdRemarksError").text("Please write the reason.");
+        $("#addEditRemarks").trigger("focus");
+        return;
+    }
+    if (gPdMode == "accept") {
+        $("#modalApproveReject").modal("hide");
+        acceptData();
+        return;
+    }
+    receiveRejectData();
+}
+
+function onReceivePrepare() {
     var row = getSelectedRowData();
     if (row == null) {
         return;
     }
-
-    gDocumentCtrlId = row.DOCUMENT_CTRL_ID;
-    gDocumentNo = row.DOCUMENT_CODE;
-    //showConfirmMesg("Are you sure you want to receive the record?", receiveRejectData, "Confirmation");
-    gIsApproved = 'Y';
-    $('#addEditRemarks').val('');
-    $("#modalApproveReject").modal();
-    $('#modalApproveReject-title').html("Receive Registration");
-    $('#labelConfirmation').html("Are you sure you want to receive the registration for Document No " + gDocumentNo + "? "
-        + "(First step - status will become Checking. QMS still needs to Accept it afterwards before it can be distributed.)");
-    $('#divRemarks').hide();
-    $('#modalApproveReject').on('shown.bs.modal', function () {
-    });
+    pdOpenProcess("receive", row);
 }
 
 function onAcceptPrepare() {
-
     var row = getSelectedRowData();
     if (row == null) {
         return;
@@ -1471,9 +1347,7 @@ function onAcceptPrepare() {
         return;
     }
 
-    showConfirmMesg("Are you sure you want to accept Document No " + gDocumentNo
-        + "? (Second step - status will become Accepted, and the document can then be distributed.)",
-        acceptData, "Confirmation");
+    pdOpenProcess("accept", row);
 }
 
 function acceptData() {
@@ -1504,23 +1378,11 @@ function acceptData() {
 }
 
 function onRejectPrepare() {
-
     var row = getSelectedRowData();
     if (row == null) {
         return;
     }
-
-    gDocumentCtrlId = row.DOCUMENT_CTRL_ID;
-    gDocumentNo = row.DOCUMENT_CODE;
-    //showConfirmMesg("Are you sure you want to receive the record?", receiveRejectData, "Confirmation");
-    gIsApproved = 'N';
-    $('#addEditRemarks').val('');
-    $("#modalApproveReject").modal();
-    $('#modalApproveReject-title').html("Reject Document");
-    $('#labelConfirmation').html("Are you sure want to reject Document No " + gDocumentNo + "?");
-    $('#divRemarks').show();
-    $('#modalApproveReject').on('shown.bs.modal', function () {
-    });
+    pdOpenProcess("reject", row);
 }
 
 function onUnReceivePrepare() {
@@ -1623,7 +1485,11 @@ function onEditPrepare() {
                     var data = result.data;
                     //showErrorMesgGrowl(data.STATUS);
                     gScreenMode = 'EDIT';
-                    $('#modalEdit-title').html("Edit Registration");
+                    $('#modal-title').text("Edit Registration");
+                    $('#modal-sub').text("Update where the hardcopy of this document is kept.");
+                    $('#btn_save_text').text("Save");
+                    $('.rg-pick-hint, #rgNext').hide();
+                    rgShowDocument(data);
                     $('#addEditDocumentId').val(data.DOCUMENT_CTRL_ID);
                     $("#addEditDocumentNo").select2("trigger", "select", { data: { id: data.DOCUMENT_CODE, text: data.DOCUMENT_CODE } });
                     $('#addEditDocumentName').val(data.DOCUMENT_NAME);
@@ -1683,7 +1549,9 @@ function onViewAttachment(attachment, documentId, row) {
 // Preview in the Document Viewer pop up (2026-11-12) instead of a new tab; same URL.
 function viewAttachment(row) {
     if (gAttachmentPath !== "null" && gAttachmentPath !== null) {
-        var link = p4dMaintenanceConfig.urls.viewAttachment;
+        // the QMS markup layer while it is checked (Document Control) and after a rejection (2026-12-10)
+        var withMarkup = row && ((gCanReject && (row.STATUS == 0 || row.STATUS == 1)) || row.STATUS == 3);
+        var link = withMarkup ? p4dMarkupUrl(row) : p4dMaintenanceConfig.urls.viewAttachment;
         link = link.replace("-1", gAttachmentPath);
         link = link.replace("-2", gDocumentCtrlId);
         link = link.replace("-3", "2");
@@ -1730,135 +1598,318 @@ function printAttachment() {
     });
 }
 
-function onclickLog(documentId) {
-    countTotalLog(documentId);
-    openLogModal(documentId)
-}
+// Document Log: onclickLog() lives in document-log-popup.js (Views/Shared/_DocumentLogPopup.cshtml).
 
-function countTotalLog(documentId) {
-    popUpProgressShow();
-    $.ajax({
-        type: "POST",
-        url: p4dMaintenanceConfig.urls.documentMaintenanceCountTotalLog,
-        data: {
-            DOCUMENT_TRANSACTION_ID: documentId
-        },
-        success: function (result) {
-            if (result.status == true) {
-                popUpProgressHide();
-                $('#logTotalView').html(result.totalView);
-                $('#logTotalDownload').html(result.totalDownload);
-                $('#logTotalPrint').html(result.totalPrint);
-                $('#logTotalPublished').html(result.totalPublished);
-            } else {
-                popUpProgressHide();
-                showErrorMesgGrowl(result.message);
-            }
-        },
-        error: function (result) {
-            popUpProgressHide();
-            showErrorMesgGrowl(result);
-        }
-    });
-}
-
-function openLogModal(documentId) {
-    $('#modalDocumentLog-title').html("Document Log");
-
-    $("#datagridDocumentLog").dataTable().fnDestroy();
-    $('#datagridDocumentLog').DataTable({
-        "ordering": false,
-        "oLanguage": { "sEmptyTable": "Data not found." },
-        "dom": "<t><r><'row mt-10'<'col-lg-2'i><'col-lg-1'><'col-lg-5'l><'col-lg-4'p>>",
-        "processing": true,
-        "serverSide": true,
-        "ajax": {
-            "url": p4dMaintenanceConfig.urls.documentMaintenanceSearchDocumentLog,
-            "type": "POST",
-            "datatype": "json",
-            "data": function (d) {
-                d.DOCUMENT_TRANSACTION_ID = documentId
-            },
-        },
-        "columnDefs": [
-            {
-                "targets": [0],
-                "className": "text-center",
-            },
-            {
-                "targets": [1],
-                "className": "text-center",
-            },
-            {
-                "targets": [2],
-                "className": "text-left",
-            },
-            {
-                "targets": [3],
-                "className": "text-right",
-            }
-        ],
-        "columns": [
-            {
-                render: function (data, type, row, meta) {
-                    return meta.row + meta.settings._iDisplayStart + 1;
-                }
-            },
-            { "data": "LOG_TYPE_VAL", "name": "LOG_TYPE_VAL" },
-            { "data": "CREATED_BY", "name": "CREATED_BY" },
-            {
-                render: function (data, type, row) {
-                    if (row["CREATED_DT"] != null) {
-                        return moment(row["CREATED_DT"]).format("DD-MM-YYYY HH:mm:ss");
-                    } else {
-                        return "";
-                    }
-                }
-            },
-        ],
-        "fnDrawCallback": function (oSettings) {
-            $('#datagridDocumentLog tbody > tr').removeClass('selected');
-            $('.grid-checkbox').not(this).prop('checked', false);
-
-            $("th").removeClass('sorting_asc');
-        }
-    });
-
-    $("#datagridDocumentLog").on("click", "tbody tr", function (e) {
-        if (event.target.type !== 'checkbox') {
-            $(':checkbox', this).trigger('click');
-        }
-    });
-
-    $("#datagridDocumentLog").on('change', "input[type='checkbox']", function (e) {
-        $('#datagridDocumentLog tbody > tr').removeClass('selected');
-        $('.grid-checkbox').not(this).prop('checked', false);
-    });
-
-    $("#modalDocumentLog").modal();
-}
-
+// Revision History: the shared popup of Document Preparation / Document Control
+// (Views/DocumentMaintenance/_DocumentHistoryPopup.cshtml), with "Rejected by QMS" (2026-12-10).
 function onclickHistory(documentCode) {
-    setModalHeader(documentCode);
-    openHistoryModal(documentCode)
+    openDocumentHistory(documentCode);
 }
 
-function setModalHeader(documentCode) {
-    popUpProgressShow();
+// Red outline on a field that failed validation (Hendra 2026-11-25), next to the growl message.
+// Cleared as soon as the user edits or picks a value. Works for inputs, textareas and select2.
+function dpMarkInvalid(selector) {
+    var $el = $(selector);
+    if (!$el.length) return;
+    $el.addClass('dp-invalid');
+    $el.off('.dpInvalid').on('input.dpInvalid change.dpInvalid', function () {
+        $(this).removeClass('dp-invalid').off('.dpInvalid');
+    });
+    if (!$el.data('select2')) $el.trigger('focus');
+}
+
+function dpClearInvalid(selector) {
+    $(selector).removeClass('dp-invalid').off('.dpInvalid');
+}
+
+// ---------------------------------------------------------------- Distribute Copies (2026-11-26)
+// One dialog (_DistributionPopupForm) in place of the distribution list + "New Distribution"
+// grid + the separate Send. Save syncs the checked departments (AddEditDistribution adds the new
+// ones and deletes the unchecked not-sent ones); Save & Send then sends every not-sent one.
+
+var dsState = null;
+
+function onDistributionPrepare() {
+    var row = getSelectedRowData();
+    if (row == null) {
+        return;
+    }
+    gDocumentCtrlId = row.DOCUMENT_CTRL_ID;
+    gDocumentTransactionId = row.DOCUMENT_TRANSACTION_ID;
+    gStatus = row.STATUS;
+    gDepartmentId = row.DEPARTMENT_ID;
+    dsOpen(row, gCanDistribution && gStatus != 3 && gStatus != 4);
+}
+
+// read-only view of where a document went
+function onclickDistribution(documentTransactionId) {
+    gDocumentTransactionId = documentTransactionId;
+    var row = getSelectedRowData() || {};
+    if (String(row.DOCUMENT_TRANSACTION_ID) !== String(documentTransactionId)) row = { DOCUMENT_TRANSACTION_ID: documentTransactionId };
+    dsOpen(row, false);
+}
+
+function dsEsc(v) {
+    return $("<div>").text(v == null ? "" : String(v)).html();
+}
+
+function dsOpen(row, canEdit) {
+    dsState = {
+        row: row, docId: row.DOCUMENT_TRANSACTION_ID, canEdit: !!canEdit,
+        canSend: !!canEdit && gCanSend && (row.STATUS == 2 || row.STATUS == 5 || row.STATUS == 6),
+        departments: [], existing: {}, selected: {}, previous: null, view: "all"
+    };
+    $("#dsCode").text(row.DOCUMENT_CODE || "");
+    $("#dsRev").text(row.REVISION != null && row.REVISION !== "" ? "Rev. " + row.REVISION : "");
+    $("#dsName").text(row.DOCUMENT_NAME || "");
+    $("#modalDistribution-title").text(canEdit ? "Distribute Copies" : "Distribution");
+    $("#dsTools, #dsSave, #dsSaveSend").toggle(dsState.canEdit);
+    $("#dsSaveSend").toggle(dsState.canSend);
+    $("#dsSearch").val("");
+    $("#modalDistribution .ds-view button").removeClass("active").filter("[data-view=all]").addClass("active");
+    $("#dsList").empty();
+    $("#dsTableWrap").hide();
+    $("#dsEmptyHint, #dsNoMatch").hide();
+    $("#dsLoading").show();
+    $("#dsSummary").empty();
+    $("#modalDistribution").modal();
+    dsLoad();
+}
+
+function dsLoad() {
     $.ajax({
         type: "POST",
-        url: p4dMaintenanceConfig.urls.documentMaintenanceGetByKey,
-        data: {
-            DOCUMENT_CODE: documentCode
-        },
+        url: p4dMaintenanceConfig.urls.distributionPlan,
+        data: { documentTransactionId: dsState.docId },
         success: function (result) {
-            console.log(result);
-            if (result.status == true) {
+            $("#dsLoading").hide();
+            if (!result || result.status !== true) {
+                showErrorMesgGrowl((result && result.message) || "The distribution could not be loaded.");
+                return;
+            }
+            dsState.existing = {};
+            dsState.selected = {};
+            (result.distributions || []).forEach(function (d) {
+                dsState.existing[d.DEPARTMENT_ID] = d;
+                dsState.selected[d.DEPARTMENT_ID] = true;
+            });
+            // a department that was distributed but is no longer active still shows
+            var known = {};
+            dsState.departments = (result.departments || []).slice();
+            dsState.departments.forEach(function (d) { known[d.DEPARTMENT_ID] = true; });
+            (result.distributions || []).forEach(function (d) {
+                if (!known[d.DEPARTMENT_ID]) dsState.departments.push(d);
+            });
+            dsState.previous = result.previous;
+
+            var $prev = $("#dsSamePrev");
+            if (dsState.canEdit && result.previous && (result.previous.departmentIds || []).length) {
+                var label = "Same as " + (result.previous.code && result.previous.code !== dsState.row.DOCUMENT_CODE ? result.previous.code + " " : "") + "Rev. " + result.previous.revision;
+                $prev.show().attr("title", result.previous.departmentIds.length + " department(s)").find("span").text(label);
+            } else {
+                $prev.hide();
+            }
+
+            if (!dsState.canEdit) {
+                // read-only: only where it went
+                dsState.departments = dsState.departments.filter(function (d) { return dsState.existing[d.DEPARTMENT_ID]; });
+            }
+            dsRender();
+        },
+        error: function (result) {
+            $("#dsLoading").hide();
+            showErrorMesgGrowl(result);
+        }
+    });
+}
+
+function dsIsLocked(depId) {
+    var e = dsState.existing[depId];
+    return !dsState.canEdit || (e && String(e.STATUS) === "1");
+}
+
+// rows shown now: the search and the All / Selected tabs applied
+function dsVisible() {
+    var term = $.trim($("#dsSearch").val() || "").toLowerCase();
+    var onlySelected = dsState.view === "selected";
+    return dsState.departments.filter(function (d) {
+        if (onlySelected && !dsState.selected[d.DEPARTMENT_ID]) return false;
+        return !term || ((d.DEPARTMENT_CODE || "") + " " + (d.DEPARTMENT_NAME || "") + " " + (d.DIVISION || "") + " " + (d.DIVISION_NAME || "")).toLowerCase().indexOf(term) >= 0;
+    });
+}
+
+function dsIsSent(depId) {
+    var e = dsState.existing[depId];
+    return !!(e && String(e.STATUS) === "1");
+}
+
+// Simple table (Hendra 2026-11-26): department, division, and a mark for the ones already sent.
+function dsRender() {
+    var rows = dsVisible();
+    $("#dsList").html(rows.map(function (d) {
+        var id = d.DEPARTMENT_ID, on = !!dsState.selected[id], sent = dsIsSent(id);
+        return '<tr class="' + (sent ? 'is-sent' : on ? 'is-on' : '') + '" data-id="' + dsEsc(id) + '">' +
+            (dsState.canEdit ? '<td class="ds-col-check"><input type="checkbox" class="ds-row-check" ' + (on ? 'checked ' : '') + (sent ? 'disabled ' : '') + 'aria-label="' + dsEsc(d.DEPARTMENT_CODE) + '" /></td>' : '<td class="ds-col-check"></td>') +
+            '<td><span class="ds-dept-code">' + dsEsc(d.DEPARTMENT_CODE) + '</span>' + dsEsc(d.DEPARTMENT_NAME || "") + '</td>' +
+            '<td class="ds-div-cell">' + dsEsc(d.DIVISION || "") + (d.DIVISION_NAME ? ' - ' + dsEsc(d.DIVISION_NAME) : '') + '</td>' +
+            '<td class="ds-col-sent">' + (sent ? '<span class="ds-sent"><i class="fa fa-check-circle"></i> Sent</span>' : '') + '</td>' +
+            '</tr>';
+    }).join(""));
+
+    // header box: all of the shown rows that can still change
+    var free = rows.filter(function (d) { return !dsIsSent(d.DEPARTMENT_ID); });
+    var onCount = free.filter(function (d) { return dsState.selected[d.DEPARTMENT_ID]; }).length;
+    var all = $("#dsCheckAll")[0];
+    all.checked = free.length > 0 && onCount === free.length;
+    all.indeterminate = onCount > 0 && onCount < free.length;
+    all.disabled = !dsState.canEdit || free.length === 0;
+    $("#dsCheckAll").toggle(dsState.canEdit);
+
+    var term = $.trim($("#dsSearch").val() || "");
+    var msg = !dsState.canEdit && !term ? "This document has not been distributed yet."
+        : dsState.view === "selected" && !term ? "No department chosen yet."
+        : "No division or department matches your search.";
+    $("#dsNoMatch").text(msg).toggle(rows.length === 0);
+    $("#dsTableWrap").toggle(rows.length > 0);
+    var n = Object.keys(dsState.selected).length;
+    $("#dsSelCount").text(n ? n : "");
+    dsSummary();
+}
+
+$(document).on("click", "#modalDistribution #dsList tr", function (e) {
+    if (!dsState.canEdit) return;
+    var id = String($(this).data("id"));
+    if (dsIsSent(id)) return;
+    var on = $(e.target).is(".ds-row-check") ? e.target.checked : !dsState.selected[id];
+    dsSet(id, on);
+    dsRender();
+});
+
+$(document).on("change", "#dsCheckAll", function () {
+    var on = this.checked;
+    dsVisible().forEach(function (d) { dsSet(String(d.DEPARTMENT_ID), on); });
+    dsRender();
+});
+
+$(document).on("click", "#modalDistribution .ds-view button", function () {
+    dsState.view = $(this).data("view");
+    $("#modalDistribution .ds-view button").removeClass("active");
+    $(this).addClass("active");
+    dsRender();
+});
+
+function dsSummary() {
+    var ids = Object.keys(dsState.selected);
+    var notSent = ids.filter(function (id) { var e = dsState.existing[id]; return !(e && String(e.STATUS) === "1"); }).length;
+    $("#dsEmptyHint").toggle(dsState.canEdit && ids.length === 0);
+    $("#dsSummary").html(ids.length
+        ? '<b>' + ids.length + '</b> department' + (ids.length > 1 ? 's' : '') + (notSent ? ' · <span class="ds-pending">' + notSent + ' not sent yet</span>' : ' · all sent')
+        : 'No department chosen yet');
+    $("#dsSave").prop("disabled", !dsDirty());
+    $("#dsSaveSend").prop("disabled", notSent === 0);
+    $("#dsSaveSendText").text(notSent ? (dsDirty() ? "Save & Send (" + notSent + ")" : "Send (" + notSent + ")") : "Save & Send");
+}
+
+function dsDirty() {
+    var sel = dsState.selected, ex = dsState.existing;
+    return Object.keys(sel).some(function (id) { return !ex[id]; }) || Object.keys(ex).some(function (id) { return !sel[id]; });
+}
+
+function dsSet(depId, on) {
+    if (dsIsLocked(depId)) return;
+    if (on) dsState.selected[depId] = true; else delete dsState.selected[depId];
+}
+
+$(document).on("input", "#dsSearch", function () { dsRender(); });
+
+$(document).on("click", "#dsSamePrev", function () {
+    var prev = dsState.previous;
+    if (!prev) return;
+    var known = {};
+    dsState.departments.forEach(function (d) { known[String(d.DEPARTMENT_ID)] = d; });
+    var missing = 0;
+    (prev.departmentIds || []).forEach(function (id) {
+        id = String(id);
+        if (known[id]) dsSet(id, true); else missing++;
+    });
+    dsRender();
+    showSuccessMesgGrowl("Selected the departments of Rev. " + prev.revision + "."
+        + (missing ? " " + missing + " of them no longer exist." : ""));
+});
+
+$(document).on("click", "#dsSave", function () { dsSave(false); });
+$(document).on("click", "#dsSaveSend", function () {
+    var notSent = Object.keys(dsState.selected).filter(function (id) { var e = dsState.existing[id]; return !(e && String(e.STATUS) === "1"); }).length;
+    showConfirmMesg("Send document \"" + (dsState.row.DOCUMENT_CODE || "") + "\" to " + notSent + " department(s)? They are notified by email.",
+        function () { dsSave(true); }, "Confirmation", "Send", "Cancel");
+});
+
+// Saves the checked departments, then (send) sends every not-sent one.
+function dsSave(send) {
+    var docId = parseInt(dsState.docId, 10);
+    var ids = Object.keys(dsState.selected);
+
+    function done(message) {
+        if (!send) {
+            showSuccessMesgGrowl(message || "Distribution saved.");
+            onSearch();
+            dsLoad();
+            return;
+        }
+        $.ajax({
+            type: "POST",
+            url: p4dMaintenanceConfig.urls.sendDistributionAll,
+            dataType: "json",
+            traditional: true,
+            data: { DOCUMENT_TRANSACTION_ID: docId },
+            success: function (result) {
                 popUpProgressHide();
-                $('#txtDocumentCode').html(result.data.DOCUMENT_CODE);
-                $('#txtLastRevision').html(result.data.REVISION);
-                $('#txtDivision').html(result.data.DIVISION + " - " + result.data.DIVISION_NAME);
-                $('#txtDepartment').html(result.data.DEPARTMENT_CODE + " - " + result.data.DEPARTMENT_NAME);
+                if (result.status == true) {
+                    showSuccessMesgGrowl(result.message);
+                    onSearch();
+                    $("#modalDistribution").modal("hide");
+                } else {
+                    showErrorMesgGrowl(result.message);
+                    dsLoad();
+                }
+            },
+            error: function (result) {
+                popUpProgressHide();
+                showErrorMesgGrowl(result);
+            }
+        });
+    }
+
+    if (!dsDirty()) { popUpProgressShow(); done(); return; }
+
+    popUpProgressShow();
+    if (ids.length === 0) {
+        // nothing chosen: remove the not-sent ones (AddEditDistribution needs at least one row)
+        var drop = Object.keys(dsState.existing).map(function (id) { return dsState.existing[id].DISTRIBUTION_ID; });
+        $.ajax({
+            type: "POST",
+            url: p4dMaintenanceConfig.urls.deleteDistributionMultiple,
+            dataType: "json",
+            traditional: true,
+            data: { distributionIds: drop },
+            success: function (result) {
+                popUpProgressHide();
+                if (result.status == true) done("Distribution saved."); else showErrorMesgGrowl(result.message);
+            },
+            error: function (result) { popUpProgressHide(); showErrorMesgGrowl(result); }
+        });
+        return;
+    }
+
+    $.ajax({
+        type: "POST",
+        url: p4dMaintenanceConfig.urls.addEditDistribution,
+        contentType: "application/json",
+        data: JSON.stringify(ids.map(function (id) { return { DOCUMENT_TRANSACTION_ID: docId, DEPARTMENT_ID: String(id) }; })),
+        success: function (result) {
+            if (result.status == true) {
+                if (!send) popUpProgressHide();
+                done(result.message);
             } else {
                 popUpProgressHide();
                 showErrorMesgGrowl(result.message);
@@ -1869,223 +1920,4 @@ function setModalHeader(documentCode) {
             showErrorMesgGrowl(result);
         }
     });
-}
-
-function openHistoryModal(documentCode) {
-    $('#modalDocumentHistory-title').html("Revision History");
-
-    $("#datagridDocumentHistory").dataTable().fnDestroy();
-    $('#datagridDocumentHistory').DataTable({
-        "ordering": false,
-        "oLanguage": { "sEmptyTable": "Data not found." },
-        "dom": "<t><r><'row mt-10'<'col-lg-2'i><'col-lg-1'><'col-lg-5'l><'col-lg-4'p>>",
-        "scrollY": '200px',
-        "scrollCollapse": false,
-        "scrollX": true,
-        "processing": true,
-        "serverSide": true,
-        "ajax": {
-            "url": p4dMaintenanceConfig.urls.documentMaintenanceSearchHistory,
-            "type": "POST",
-            "datatype": "json",
-            "data": function (d) {
-                d.DOCUMENT_CODE = documentCode
-            },
-        },
-        "columnDefs": [
-            {
-                "targets": [0],
-                "className": "text-center",
-            },
-            {
-                "targets": [1],
-                "className": "text-center",
-            }
-            ,
-            {
-                "targets": [2],
-                "className": "text-center",
-            }
-            ,
-            {
-                "targets": [3],
-                "className": "text-center",
-            }
-            ,
-            {
-                "targets": [4],
-                "className": "text-left",
-            },
-            {
-                "targets": [5],
-                "className": "text-left",
-            }
-            ,
-            {
-                "targets": [6],
-                "className": "text-left",
-            }
-            ,
-
-            {
-                "targets": [7],
-                "className": "text-left",
-            }
-            ,
-            {
-                "targets": [8],
-                "className": "text-left",
-            }
-            ,
-            {
-                "targets": [9],
-                "className": "text-center",
-            }
-            ,
-            {
-                "targets": [10],
-                "className": "text-center",
-            }
-            ,
-            {
-                "targets": [11],
-                "className": "text-left",
-            }
-            ,
-            {
-                "targets": [12],
-                "className": "text-left",
-            }
-            ,
-            {
-                "targets": [13],
-                "className": "text-left",
-            }
-            ,
-            {
-                "targets": [14],
-                "className": "text-left",
-            }
-            ,
-            {
-                "targets": [15],
-                "className": "text-left",
-            }
-            ,
-            {
-                "targets": [16],
-                "className": "text-right",
-            },
-            {
-                "targets": [17],
-                "className": "text-left",
-            },
-            {
-                "targets": [18],
-                "className": "text-right",
-            }
-        ],
-        "columns": [
-            {
-                render: function (data, type, row, meta) {
-                    return meta.row + meta.settings._iDisplayStart + 1;
-                }
-            },
-            {
-                "render": function (data, type, row) {
-                    return '<div class="btn-group">' +
-                        ' <button type = "button" class="btn btn-primary dropdown-toggle" data-toggle="dropdown" aria-expanded="false" > Action ' +
-                        '<span class="fa fa-caret-down"> </span></button> ' +
-                        '<ul class="dropdown-menu"> ' +
-                        '<li><a onClick="onViewAttachment(\'' + row["FILE_PATH"] + '\', \'' + row["DOCUMENT_TRANSACTION_ID"] + '\')"> View </a></li> ' +
-                        '<li><a onClick="onPrintAttachment(\'' + row["FILE_PATH"] + '\', \'' + row["DOCUMENT_TRANSACTION_ID"] + '\', \'' + row["APPROVAL_ID"] + '\')"> Print </a></li>' +
-                        //'<li><a id="downloadFile" onClick="onDownloadAttachment(\'' + row["FILE_PATH"] + '\', \'' + row["DOCUMENT_ID"] + '\')"> Download </a></li>' +
-                        '</ul>' +
-                        '</div>';
-                }
-            },
-            {
-                "render": function (data, type, row) {
-                    return '<button class="btn btn-primary" type="button" name="btnDistribution" data-id="' + row["DOCUMENT_TRANSACTION_ID"] + '"  data-no="' + row["DOCUMENT_CODE"] + '" onclick="onclickDistribution(\'' + row["DOCUMENT_TRANSACTION_ID"] + '\')"> <i class="fa fa-file-o"></i></button>';
-                }
-            },
-            {
-                "render": function (data, type, row) {
-                    return '<button class="btn btn-primary" type="button" onclick="onclickLog(\'' + row["DOCUMENT_TRANSACTION_ID"] + '\')"> <i class="fa fa-history"></i></button>';
-                }
-            },
-            { "data": "DOCUMENT_CODE", "name": "DOCUMENT_CODE" },
-            { "data": "DOCUMENT_TRANSACTION_NAME", "name": "DOCUMENT_TRANSACTION_NAME" },
-            {
-                render: function (data, type, row) {
-                    return row["DIVISION"] + " - " + row["DIVISION_NAME"];
-                }
-            },
-            {
-                render: function (data, type, row) {
-                    return row["DEPARTMENT_CODE"] + " - " + row["DEPARTMENT_NAME"];
-                }
-            },
-            { "data": "CLASSIFIED_VAL", "name": "CLASSIFIED_VAL" },
-            {
-                render: function (data, type, row) {
-                    if (row["STATUS"] == 0) {
-                        return '<span class="label label-info">' + row["STATUS_DISPLAY"] + '</span>';
-                    } else if (row["STATUS"] == 1) {
-                        return '<span class="label label-success">' + row["STATUS_DISPLAY"] + '</span>';
-                    } else {
-                        return '<span class="label label-danger">' + row["STATUS_DISPLAY"] + '</span>';
-                    }
-                }
-            },
-            { "data": "REVISION", "name": "REVISION" },
-            { "data": "ITEM_CHANGED", "name": "ITEM_CHANGED" },
-            { "data": "REASON", "name": "REASON" },
-            { "data": "REFERENCE_NO", "name": "REFERENCE_NO" },
-            { "data": "SOURCE", "name": "SOURCE" },
-            { "data": "CREATED_BY", "name": "CREATED_BY" },
-            {
-                render: function (data, type, row) {
-                    if (row["CREATED_DT"] != null) {
-                        return moment(row["CREATED_DT"]).format("DD-MM-YYYY hh:mm:ss");
-                    } else {
-                        return "";
-                    }
-                }
-            },
-            { "data": "CHANGED_BY", "name": "CHANGED_BY" },
-            {
-                render: function (data, type, row) {
-                    if (row["CHANGED_DT"] != null) {
-                        return moment(row["CHANGED_DT"]).format("DD-MM-YYYY hh:mm:ss");
-                    } else {
-                        return "";
-                    }
-                }
-            },
-        ],
-        "fnDrawCallback": function (oSettings) {
-            $('#datagridDocumentHistory tbody > tr').removeClass('selected');
-            $('.grid-checkbox').not(this).prop('checked', false);
-
-            $("th").removeClass('sorting_asc');
-
-            toggleColumnWithId("datagridDocumentHistory");
-
-            resizeGrid();
-        }
-    });
-
-    $("#datagridDocumentHistory").on("click", "tbody tr", function (e) {
-        if (event.target.type !== 'checkbox') {
-            $(':checkbox', this).trigger('click');
-        }
-    });
-
-    $("#datagridDocumentHistory").on('change', "input[type='checkbox']", function (e) {
-        $('#datagridDocumentHistory tbody > tr').removeClass('selected');
-        $('.grid-checkbox').not(this).prop('checked', false);
-    });
-
-    $("#modalDocumentHistory").modal();
 }

@@ -1,6 +1,10 @@
 // Shared setup for pages with a DevExtreme grid in #datagrid.
 // A view can replace any global function here by declaring one with the same name.
 
+// Rows per page offered by every grid. A grid that offers "All" needs a pager that is not
+// visible: "auto": with one page left it would hide, and the user could not go back.
+var DMS_PAGE_SIZES = [10, 25, 50, "all"];
+
 // Options shared by the app's grids. Anything passed in takes priority.
 // ---------- Frozen columns on a phone (2026-11-16) ----------
 // On a narrow screen the left frozen columns (No, Document No, ...) take most of the width and
@@ -81,7 +85,7 @@ function dmsGridOptions(options) {
             visible: true,
             displayMode: "compact",
             showPageSizeSelector: true,
-            allowedPageSizes: [10, 25, 50, 100],
+            allowedPageSizes: DMS_PAGE_SIZES,
             showInfo: true,
             showNavigationButtons: true
         },
@@ -100,6 +104,18 @@ function computeGridHeight() {
     var footerHeight = $("#divFooter").outerHeight(true) || 0;
 
     return Math.max(300, $(window).height() - gridTop - footerHeight - 40);
+}
+
+// One ticked row at a time (2026-12-08). The checkbox column needs selection mode "multiple", so
+// the grid drops the earlier row when another is ticked. Call first in onSelectionChanged; true
+// means the selection was corrected and the event comes again with the single row.
+// Not for grids that work on several rows: Document Receipt Report, Move to Folder.
+function dmsKeepOneSelected(e) {
+    if (e.selectedRowKeys.length <= 1) return false;
+    var added = e.currentSelectedRowKeys.length ? e.currentSelectedRowKeys : e.selectedRowKeys;
+    // Shift+click adds a range, listed from the clicked row
+    e.component.selectRows([added[0]], false);
+    return true;
 }
 
 function getSelectedRowData() {

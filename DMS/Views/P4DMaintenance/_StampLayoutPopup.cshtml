@@ -31,6 +31,10 @@
                         <button type="button" class="sl-stamp-btn sp-stamp-btn" data-stamp="CONTROLLED">Controlled Copy</button>
                         <button type="button" class="sl-stamp-btn sp-stamp-btn" data-stamp="UNCONTROLLED">Uncontrolled Copy</button>
                         <button type="button" class="sl-stamp-btn sp-stamp-btn" data-stamp="OBSOLETE">Obsolete</button>
+                        @if (DMS.Services.DocumentQrService.Enabled)
+                        {
+                            <button type="button" class="sl-stamp-btn sp-stamp-btn" data-stamp="QR"><i class="fa fa-qrcode"></i> QR Code</button>
+                        }
                     </div>
                 </div>
 
@@ -51,6 +55,10 @@
                                 <div class="sl-box" data-stamp="CONTROLLED"><img src="~/images/03_CONTROLLED_COPY.png" asp-append-version="true" alt="Controlled Copy stamp" draggable="false" /><div class="sl-note"></div></div>
                                 <div class="sl-box" data-stamp="UNCONTROLLED"><img src="~/images/04_UNCONTROLLED_COPY.png" asp-append-version="true" alt="Uncontrolled Copy stamp" draggable="false" /><div class="sl-note"></div></div>
                                 <div class="sl-box" data-stamp="OBSOLETE"><img src="~/images/01_OBSOLETE.png" asp-append-version="true" alt="Obsolete stamp" draggable="false" /><div class="sl-note"></div></div>
+                                @if (DMS.Services.DocumentQrService.Enabled)
+                                {
+                                    <div class="sl-box" data-stamp="QR"><img src="~/images/05_QR_SAMPLE.png" asp-append-version="true" alt="QR code" draggable="false" /><div class="sl-note"></div></div>
+                                }
                             </div>
                             <div class="sp-message" id="spMessage"></div>
                         </div>

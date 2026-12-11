@@ -95,22 +95,14 @@ body::before{
   width:100%;
   background:#ffffff;
   border-radius:10px;
-  padding:clamp(32px,4.4vh,42px) clamp(20px,2.6vw,26px) clamp(64px,8.6vh,80px);
-  box-shadow:0 30px 70px -20px rgba(11,27,58,.22), 0 2px 8px rgba(11,27,58,.06);
-  border:1px solid rgba(20,85,217,.06);
+  /* 2026-11-26: no empty band under the button; a firmer edge and shadow so the card stands out from the artwork */
+  padding:clamp(26px,3.6vh,34px) clamp(20px,2.6vw,26px) clamp(18px,2.6vh,24px);
+  box-shadow:0 30px 70px -18px rgba(11,27,58,.30), 0 4px 14px rgba(11,27,58,.08);
+  border:1px solid rgba(20,85,217,.14);
   position:relative;
   z-index:3;
   animation:cardIn .5s cubic-bezier(.2,.7,.3,1) both .1s;
 }
-.card .brand-icon{display:flex; justify-content:center; margin-bottom:10px;}
-.card .brand-icon span{
-  width:46px; height:46px;
-  border-radius:50%;
-  background:linear-gradient(135deg, var(--light-blue), #DCE7FB);
-  display:flex; align-items:center; justify-content:center;
-}
-.card .brand-icon img{width:27px; height:27px; object-fit:contain;}
-
 .card h2{
   font-family:'Inter',sans-serif;
   font-size:clamp(18px,2.4vh,21px);
@@ -118,12 +110,6 @@ body::before{
   color:var(--text-dark);
   text-align:center;
   margin-bottom:4px;
-}
-.card > p.sub{
-  font-size:clamp(11.5px,1.5vh,12.5px);
-  color:var(--text-secondary);
-  text-align:center;
-  margin-bottom:clamp(14px,2.2vh,18px);
 }
 label{
   display:block;
@@ -134,13 +120,12 @@ label{
 }
 .field{margin-bottom:clamp(10px,1.6vh,14px);}
 .input-group{position:relative; display:flex; align-items:center;}
-.input-group svg.leading{position:absolute; left:13px; width:16px; height:16px; color:#A7AEC0; transition:color .15s ease;}
-.input-group svg.trailing{position:absolute; right:13px; width:17px; height:17px; color:#A7AEC0; cursor:pointer;}
+.input-group svg.leading{position:absolute; left:13px; width:16px; height:16px; color:#8A94A6; transition:color .15s ease;}
 .input-group:focus-within svg.leading{color:var(--primary-blue);}
 input[type=text], input[type=email], input[type=password]{
   width:100%;
   padding:clamp(10px,1.9vh,12px) 14px clamp(10px,1.9vh,12px) 42px;
-  border:1.5px solid transparent;
+  border:1.5px solid #CBD5E1;   /* 2026-11-26: a visible edge (the pale fill alone was hard to see) */
   background:var(--field-bg);
   border-radius:12px;
   font-size:13.5px;
@@ -149,7 +134,7 @@ input[type=text], input[type=email], input[type=password]{
   outline:none;
   transition:border-color .15s ease, box-shadow .15s ease, background .15s ease;
 }
-input::placeholder{color:#A7AEC0;}
+input::placeholder{color:#8A94A6;}
 input:hover{background:#EFF4FE;}
 input:focus{
   background:#ffffff;
@@ -258,8 +243,6 @@ input:disabled{ opacity:.7; cursor:not-allowed; }
   .brand-header p{font-size:11.5px;}
   .content-row{max-width:100%;}
   .card{padding:26px 18px 30px; border-radius:10px;}
-  .card .brand-icon span{width:42px; height:42px;}
-  .card .brand-icon img{width:24px; height:24px;}
   .card h2{font-size:18px;}
 }
 /* short viewport (landscape phones) - trim vertical spacing so form stays reachable */
@@ -269,7 +252,50 @@ input:disabled{ opacity:.7; cursor:not-allowed; }
   .brand-header img{height:44px; margin-bottom:6px;}
   .brand-header p{display:none;}
   .card{padding:18px 18px 20px;}
-  .card .brand-icon{margin-bottom:4px;}
-  .card > p.sub{margin-bottom:10px;}
   .field{margin-bottom:8px;}
 }
+
+/* ===== login UX (2026-11-26) ===== */
+/* show / hide password: a real button, the icon follows the state */
+.pw-toggle{
+  position:absolute; right:6px; top:50%; transform:translateY(-50%);
+  width:32px; height:32px; border:none; background:none; border-radius:8px;
+  color:#8A94A6; cursor:pointer; display:flex; align-items:center; justify-content:center;
+}
+.pw-toggle:hover{color:var(--primary-blue); background:#EEF3FD;}
+.pw-toggle:focus-visible{outline:2px solid var(--primary-blue); outline-offset:1px;}
+.pw-toggle svg{width:17px; height:17px;}
+.pw-toggle .eye-closed{display:none;}
+.pw-toggle.is-shown .eye-open{display:none;}
+.pw-toggle.is-shown .eye-closed{display:block;}
+
+/* the error inside the card, above the fields. The slot always takes one line of error, so the
+   fields stay where they are (2026-12-08); only a longer message makes the card taller. */
+.login-error-slot{min-height:38px; margin:8px 0;}
+.login-error{
+  display:flex; align-items:flex-start; gap:8px;
+  padding:9px 12px;
+  border-radius:10px; background:#FEF3F2; border:1px solid #FECDCA; color:#B42318;
+  font-size:12.5px; font-weight:500; line-height:1.4;
+  animation:fadeUp .2s ease both;
+}
+.login-error[hidden]{display:none;}
+.login-error svg{width:16px; height:16px; flex:none; margin-top:1px;}
+.input-group.is-invalid input{border-color:#F04438; background:#FFFBFA;}
+.input-group.is-invalid input:focus{box-shadow:0 0 0 4px rgba(240,68,56,.14);}
+.input-group.is-invalid svg.leading{color:#F04438;}
+
+/* Caps Lock: on the label line, so the button does not move either */
+.field{position:relative;}
+.caps-warning{position:absolute; top:0; right:0; display:flex; align-items:center; gap:5px; font-size:12px; font-weight:500; color:#B54708;}
+.caps-warning[hidden]{display:none;}
+.caps-warning svg{width:13px; height:13px;}
+
+/* help for a forgotten password, and the footer */
+.card .help{margin-top:14px; font-size:12px; color:var(--text-secondary); text-align:center; line-height:1.5;}
+.login-footer{
+  position:relative; z-index:2; margin-top:auto; padding-top:18px;
+  font-size:11.5px; color:#475569; text-align:center;
+  text-shadow:0 1px 0 rgba(255,255,255,.7);
+}
+@media (max-height: 500px){ .login-footer{display:none;} .login-error-slot{margin:4px 0;} .card .help{margin-top:8px;} }

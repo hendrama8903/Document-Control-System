@@ -317,8 +317,8 @@ function showInfo(icon, title, sub, url, id, columns, noData) {
             columnAutoWidth: true,
             wordWrapEnabled: true,
             noDataText: noData,
-            paging: { pageSize: 15 },
-            pager: { visible: "auto", showInfo: true },
+            paging: { pageSize: 10 },
+            pager: { visible: result.data.length > 10, showPageSizeSelector: true, allowedPageSizes: DMS_PAGE_SIZES, showInfo: true },
             searchPanel: { visible: result.data.length > 15, width: 220 },
             sorting: { mode: "none" },
             columns: columns

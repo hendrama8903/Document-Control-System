@@ -45,7 +45,13 @@ namespace DMS
             });
             services.Configure<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
             services.Configure<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
-            services.AddSession();
+            // 30 minutes without activity ends the login (go-live check 2026-12-01; was the 20-minute default).
+            services.AddSession(options =>
+            {
+                options.IdleTimeout = TimeSpan.FromMinutes(30);
+                options.Cookie.HttpOnly = true;
+                options.Cookie.IsEssential = true;
+            });
             services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
             services.AddControllers().AddJsonOptions(opts => opts.JsonSerializerOptions.PropertyNamingPolicy = null);
 
@@ -89,6 +95,13 @@ namespace DMS
         {
             // Uploaded files live outside the application when Storage:RootPath is set (see UploadPath).
             UploadPath.Configure(Configuration["Storage:RootPath"], env.WebRootPath);
+            // sample image of the document QR code for the Stamp Layout editors (2026-11-27)
+            DocumentQrService.EnsureSample(env.WebRootPath);
+
+            // PdfSharp font resolver once, at start (2026-11-21). It is global; the code that draws
+            // stamps set it on first use, and requests arriving together could set it at the same
+            // time (PdfSharp refuses a change once fonts are in use). The checks there now find it set.
+            PdfSharp.Fonts.GlobalFontSettings.FontResolver = new DMS.Controllers.DocumentMaintenanceController.CustomFontResolver();
 
             if (env.IsDevelopment())
             {
@@ -139,6 +152,42 @@ namespace DMS
             // statis dilayani, lalu hak lihatnya dicek dengan aturan yang sama seperti
             // ViewAttachment & pencarian (Services/DocumentAccessService, 2026-11-10).
             app.UseSession();
+
+            // A user still on a temporary password (2026-11-26) can only reach the Profile page
+            // to change it, its own calls, and log out.
+            app.Use(async (ctx, next) =>
+            {
+                if (ctx.Session.GetString(UserAccountService.SessionMustChange) == "1")
+                {
+                    string p = ctx.Request.Path.Value ?? "";
+                    bool allowed = Path.HasExtension(p)
+                        || p.StartsWith("/Auth/", StringComparison.OrdinalIgnoreCase)
+                        || p.Equals("/User/Profile", StringComparison.OrdinalIgnoreCase)
+                        || p.Equals("/User/AddEdit", StringComparison.OrdinalIgnoreCase)
+                        || p.Equals("/User/GetProfileDetail", StringComparison.OrdinalIgnoreCase)
+                        || p.Equals("/User/GetByKey", StringComparison.OrdinalIgnoreCase)
+                        || p.StartsWith("/Upload/", StringComparison.OrdinalIgnoreCase)
+                        || p.StartsWith("/notificationsHub", StringComparison.OrdinalIgnoreCase);
+                    if (!allowed)
+                    {
+                        bool ajax = ctx.Request.Headers["X-Requested-With"] == "XMLHttpRequest"
+                            || !HttpMethods.IsGet(ctx.Request.Method);
+                        if (ajax)
+                        {
+                            ctx.Response.StatusCode = 403;
+                            ctx.Response.ContentType = "application/json";
+                            await ctx.Response.WriteAsync("{\"status\":false,\"message\":\"Change your temporary password first.\"}");
+                        }
+                        else
+                        {
+                            ctx.Response.Redirect("/User/Profile");
+                        }
+                        return;
+                    }
+                }
+                await next();
+            });
+
             app.Use(async (ctx, next) =>
             {
                 string requestPath = ctx.Request.Path.Value ?? "";
@@ -210,6 +259,12 @@ namespace DMS
                 "document-content-index",
                 x => x.IndexPending(),
                 "*/5 * * * *");
+
+            // Per-request preview/print PDF copies (PreviewFileService, 2026-11-21)
+            RecurringJob.AddOrUpdate<DMS.Services.PreviewFileCleanupJob>(
+                "preview-file-cleanup",
+                x => x.Run(),
+                Cron.Hourly);
 
             app.UseEndpoints(endpoints =>
             {

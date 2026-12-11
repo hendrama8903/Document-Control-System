@@ -4,7 +4,9 @@
 
         openSignaturePad({
             title: "Sign to approve",
-            subtitle: "HMMI/WI/QCM/001 - Rev. 0",
+            document: { code: "HMMI/WI/QCM/001", revision: "0", name: "..." },   // optional
+            role: "Step 2 of 3 · Checked",                                      // optional, what the signer signs as
+            subtitle: "...",                 // shown when there is no document
             confirmText: "Sign & Approve",
             onSigned: function (sig) { ... }   // sig = { SIGN_METHOD, SIGN_DATA, SIGN_FONT }
         });
@@ -13,45 +15,44 @@
     DRAW: goresan disimpan sebagai JSON koordinat (bukan gambar) pada kanvas logis 600x200.
     TYPE: teks nama + font tulisan tangan (daftar sama dengan SignatureService.TypeFonts).
     Ditulis tanpa jQuery/Bootstrap modal supaya bisa tampil di atas modal lain.
+
+    2026-11-26 redesign: the document being signed, who signs and as what, a preview of the
+    printed signature box (name on documents, position, date) and a consent checkbox that
+    must be ticked before the sign button works.
 *@
 <link rel="stylesheet" href="~/css/views/shared/_SignaturePad.css" asp-append-version="true" />
 
 <div id="esignOverlay" role="dialog" aria-modal="true" aria-labelledby="esignTitle">
     <div class="esign-box">
         <div class="esign-head">
-            <div class="esign-head-icon"><i class="fa fa-pencil"></i></div>
-            <div>
+            <div class="esign-head-icon" id="esignHeadIcon"><i class="fa fa-pencil"></i></div>
+            <div class="esign-head-text">
                 <div class="esign-title" id="esignTitle">Sign document</div>
+                <div class="esign-doc" id="esignDoc">
+                    <span class="esign-doc-code" id="esignDocCode"></span>
+                    <span class="esign-doc-rev" id="esignDocRev"></span>
+                </div>
                 <div class="esign-sub" id="esignSub"></div>
             </div>
-            <button type="button" class="esign-close" id="esignClose" title="Cancel">&times;</button>
+            <button type="button" class="esign-close" id="esignClose" title="Cancel" aria-label="Cancel">&times;</button>
         </div>
         <div class="esign-body">
+            <div class="esign-signer" id="esignSigner">
+                <div class="esign-avatar" id="esignAvatar"></div>
+                <div class="esign-signer-text">
+                    <div class="esign-label">Signing as</div>
+                    <div class="esign-signer-name"><span id="esignSignerName"></span><span class="esign-signer-pos" id="esignSignerPos"></span></div>
+                </div>
+                <div class="esign-role" id="esignRole"></div>
+            </div>
+
             <div class="esign-loading" id="esignLoading"><i class="fa fa-spinner fa-spin"></i> Loading...</div>
-            @* QR / UPLOAD: metode dari Administration > Signature Settings (2026-11-09) *@
-            <div class="esign-alt" id="esignQrPanel" style="display:none;">
-                <div class="esign-alt-icon"><i class="fa fa-qrcode"></i></div>
-                <div class="esign-alt-text">
-                    <b>Sign with QR code</b>
-                    <span>A QR code is printed in your signature box. Scanning it opens a verification page in DCS that shows who signed and when.</span>
-                </div>
-            </div>
-            <div class="esign-alt" id="esignUploadPanel" style="display:none;">
-                <div class="esign-upload-preview" id="esignUploadPreview"><img id="esignUploadImg" alt="Your signature" /></div>
-                <div class="esign-alt-text" id="esignUploadText">
-                    <b>Sign with your signature image</b>
-                    <span>The signature image from your Profile is printed in your signature box.</span>
-                </div>
-                <div class="esign-alt-text" id="esignUploadMissing" style="display:none;">
-                    <b>No signature image</b>
-                    <span>Upload your signature image in <a href="/User/Profile" target="_blank">Profile</a> first, then sign again.</span>
-                </div>
-            </div>
+
+            @* TULIS: draw / type *@
             <div class="esign-tabs" id="esignTabs">
                 <button type="button" class="esign-tab active" data-tab="DRAW"><i class="fa fa-paint-brush"></i> Draw</button>
                 <button type="button" class="esign-tab" data-tab="TYPE"><i class="fa fa-keyboard-o"></i> Type</button>
             </div>
-
             <div id="esignDrawPanel">
                 <div class="esign-pad-wrap">
                     <canvas id="esignCanvas" width="600" height="200"></canvas>
@@ -63,14 +64,30 @@
                     <button type="button" class="esign-link" id="esignClear"><i class="fa fa-eraser"></i> Clear</button>
                 </div>
             </div>
-
             <div id="esignTypePanel" class="esign-type" style="display:none;">
                 <input type="text" id="esignText" maxlength="60" placeholder="Type your full name" autocomplete="off" />
                 <div class="esign-fonts" id="esignFonts"></div>
             </div>
 
-            <div class="esign-consent" id="esignConsent">By signing, I confirm that I have reviewed this document and that this electronic signature is mine.</div>
-            <div class="esign-error" id="esignError"></div>
+            @* Preview of the printed signature box; QR / UPLOAD (Signature Settings) explain themselves here *@
+            <div class="esign-print" id="esignPrint">
+                <div class="esign-print-text">
+                    <div class="esign-label">Printed in your signature box</div>
+                    <div class="esign-print-desc" id="esignPrintDesc"></div>
+                </div>
+                <div class="esign-preview" aria-label="Preview of the signature box">
+                    <div class="esign-preview-sign" id="esignPreviewSign"></div>
+                    <div class="esign-preview-name" id="esignPreviewName"></div>
+                    <div class="esign-preview-pos" id="esignPreviewPos"></div>
+                    <div class="esign-preview-date" id="esignPreviewDate"></div>
+                </div>
+            </div>
+
+            <label class="esign-consent" id="esignConsentLabel">
+                <input type="checkbox" id="esignConsentCheck" />
+                <span id="esignConsent">I have reviewed this document and this electronic signature is mine.</span>
+            </label>
+            <div class="esign-error" id="esignError" role="alert"></div>
         </div>
         <div class="esign-foot">
             <button type="button" class="esign-btn" id="esignCancel">Cancel</button>

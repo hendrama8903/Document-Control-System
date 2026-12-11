@@ -62,9 +62,11 @@ namespace DMS.Controllers
             if (!HasAccess()) return StatusCode(403, new { status = false, message = "Access denied" });
             try
             {
+                // take 0 = "All" in the grid's page size list
+                bool all = take <= 0;
                 take = Math.Clamp(take, 1, 500);
                 int total;
-                List<Row> rows = Load(startDt, endDt, action, username, keyword, skip / take + 1, take, out total);
+                List<Row> rows = Load(startDt, endDt, action, username, keyword, all ? null : skip / take + 1, all ? null : take, out total);
                 return Json(new { status = true, data = rows, totalCount = total });
             }
             catch (Exception ex)
