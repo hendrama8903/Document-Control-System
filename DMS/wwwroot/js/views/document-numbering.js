@@ -8,7 +8,7 @@ function dnDate(d, fmt) { return d ? moment(d).format(fmt || "DD MMM YYYY") : ""
 // ======================================================================
 // Number Format
 // ======================================================================
-var npRows = [], npCompany = "HMMI", npEditing = null, npShowInactive = false;
+var npState = null, npCompany = "HMMI";   // npState: MSequence/LevelFormats (NumberLevelService.LevelFormats)
 
 // The format library (P9, 2026-11-26): a format is a template of tokens, e.g. {COMPANY}/{CATEGORY}/{YEAR}/{SEQ:3}.
 // npFormats comes from MSequence/Formats with the tokens and what they stand for.
@@ -17,18 +17,18 @@ function npFormat(code) { return npFormats.filter(function (f) { return f.Code =
 function npFormatName(code) { var f = npFormat(code); return f ? f.Name : (code || "-"); }
 function npTokenMeaning(token) { var t = npTokens.filter(function (x) { return x.token === token; })[0]; return t ? t.meaning : token; }
 
-var NP_LEVEL_DOC = ["PDM", "PRO", "SOP", "FR"];   // a typical category per level when a system has none yet
+var NP_LEVEL_DOC = ["PDM", "PRO", "SOP", "FR"];   // the usual category of each level, for the examples
 // the colour of a part
-var NP_KIND = { COMPANY: "co", CATEGORY: "cat", SYSTEM: "sys", YEAR: "yr", YY: "yr", MONTH: "yr", PROCESS: "proc",
-                DIVISION: "div", DEPARTMENT: "dept", SECTION: "sec", PARENT: "par", SEQ: "seq" };
+var NP_KIND = { COMPANY: "co", CATEGORY: "cat", YEAR: "yr", YY: "yr", MONTH: "yr", PROCESS: "proc",
+                DIVISION: "div", DEPARTMENT: "dept", SECTION: "sec", SEQ: "seq" };
 
 // the parts of an example number: [text, kind, token] or a literal string
-function npParts(template, level, numberCode, sampleCode) {
+function npParts(template, level, sampleCode) {
     var now = new Date(), year = String(now.getFullYear());
     var values = {
-        COMPANY: npCompany, CATEGORY: sampleCode || NP_LEVEL_DOC[(level || 3) - 1] || "SOP", SYSTEM: numberCode || "???",
+        COMPANY: npCompany, CATEGORY: sampleCode || NP_LEVEL_DOC[(level || 3) - 1] || "SOP",
         YEAR: year, YY: year.slice(-2), MONTH: ("0" + (now.getMonth() + 1)).slice(-2),
-        PROCESS: "PD", DIVISION: "QCD", DEPARTMENT: "PQA", SECTION: "01", PARENT: "PRO-001"
+        PROCESS: "PD", DIVISION: "QCD", DEPARTMENT: "PQA", SECTION: "01"
     };
     var parts = [], re = /\{([A-Z]+)(?::(\d+))?\}/g, last = 0, m, t = template || "";
     while ((m = re.exec(t))) {
@@ -46,31 +46,31 @@ function npParts(template, level, numberCode, sampleCode) {
     return parts;
 }
 // an example number with each part coloured; hovering a part names it
-function npExampleHtml(template, level, numberCode, sampleCode) {
-    var html = npParts(template, level, numberCode, sampleCode).map(function (p) {
+function npExampleHtml(template, level, sampleCode) {
+    var html = npParts(template, level, sampleCode).map(function (p) {
         return typeof p === "string" ? '<span class="np-sep">' + dnEsc(p) + '</span>'
             : '<span class="np-part np-part-' + p[1] + '" title="' + dnEsc(p[1] === "bad" ? "Unknown token" : npTokenMeaning(p[2])) + '">' + dnEsc(p[0]) + '</span>';
     }).join("");
     return '<span class="np-example">' + html + '</span>';
 }
-function npSample(row, i) {
-    return (row.SampleCodes || [])[i] || ((row.LevelCategories || [])[i] || "").split(",")[0].trim() || null;
+// a category of the level for its example: the usual one, else the first
+function npSample(i) {
+    var cats = ((npState && npState.LevelCategories[i]) || "").split(",").map($.trim);
+    return cats.indexOf(NP_LEVEL_DOC[i]) >= 0 ? NP_LEVEL_DOC[i] : (cats[0] || null);
 }
 function npDescribe(list) {
     return (list || []).map(function (p, i) { return "L" + (i + 1) + " " + npFormatName(p); }).join(" · ");
 }
 
 function npLoad() {
-    $.when($.getJSON(dnCfg.urls.patterns), $.getJSON(dnCfg.urls.formats)).done(function (a, b) {
+    $.when($.getJSON(dnCfg.urls.levelFormats), $.getJSON(dnCfg.urls.formats)).done(function (a, b) {
         var r = a[0], f = b[0];
         npFormats = (f && f.status === true && f.data) || [];
         npTokens = (f && f.tokens) || [];
-        npRows = (r && r.status === true && r.data) || [];
+        npState = (r && r.status === true && r.data) || null;
         npCompany = (r && r.company) || "HMMI";
         npRender();
         fmRender();
-        var $sys = $("#npMapSystem");
-        if ($sys.children().length <= 1) npRows.forEach(function (x) { $("<option>").val(x.Code).text(x.Code).appendTo($sys); });
     }).fail(function () {
         showErrorMesgGrowl("The number formats could not be loaded.");
     });
@@ -79,106 +79,63 @@ function npLoad() {
 
 var npGridReady = false;
 
-// one row per system; inactive systems only when asked
+// one row per document level
 function npRender() {
-    var inactive = npRows.filter(function (r) { return !r.Active; }).length;
-    $("#npInactiveWrap").toggle(inactive > 0);
-    $("#npInactiveText").text("Show inactive systems (" + inactive + ")");
-    var list = npRows.filter(function (r) { return r.Active || npShowInactive; });
+    var s = npState, rows = !s ? [] : [0, 1, 2, 3].map(function (i) {
+        return { Level: i + 1, Format: s.Formats[i], Template: s.Templates[i], Categories: s.LevelCategories[i], Documents: s.LevelDocuments[i] };
+    });
     if (!npGridReady) npInitGrid();
-    $("#npGrid").dxDataGrid("instance").option("dataSource", list);
-}
-
-function npLevelColumn(i) {
-    return {
-        caption: "Level " + (i + 1), minWidth: 210, allowSorting: false,
-        cellTemplate: function (c, o) {
-            var row = o.data, p = (row.Patterns || [])[i], cats = (row.LevelCategories || [])[i];
-            // the format name and the categories of the level on hover, not as a line under the number
-            $(npExampleHtml((row.Templates || [])[i], i + 1, row.NumberCode, npSample(row, i)))
-                .attr("title", npFormatName(p) + "\n" + (cats ? "Categories: " + cats : "No category at this level yet"))
-                .appendTo(c);
-        }
-    };
+    $("#npGrid").dxDataGrid("instance").option("dataSource", rows);
+    $("#npLastChange").text(s && s.ChangedDt ? "Last change " + dnDate(s.ChangedDt) + " by " + s.ChangedBy : "");
+    // a change waiting for its effective date (P7)
+    var waiting = !!(s && s.ScheduledLogId);
+    $("#npSched").toggle(waiting).find("span").html(!waiting ? ""
+        : "From <b>" + dnEsc(dnDate(s.ScheduledDate)) + "</b>: " + dnEsc(npDescribe(s.ScheduledFormats))
+          + " (" + dnEsc(s.ScheduledBy) + ": " + dnEsc(s.ScheduledReason) + ")");
+    $("#btn_npChange").prop("disabled", !s || waiting).attr("title", waiting ? "Cancel the scheduled change first" : null);
 }
 
 function npInitGrid() {
     npGridReady = true;
     $("#npGrid").dxDataGrid(dmsGridOptions({
         dataSource: [],
-        keyExpr: "Code",
+        keyExpr: "Level",
         headerFilter: { visible: false },
-        paging: { pageSize: 25 },
+        sorting: { mode: "none" },
+        paging: { enabled: false },
+        pager: { visible: false },
         wordWrapEnabled: true,
-        noDataText: "No management system.",
-        onRowPrepared: function (e) { if (e.rowType === "data" && !e.data.Active) e.rowElement.addClass("np-row-inactive"); },
+        noDataText: "No number format.",
         columns: [
+            { dataField: "Level", caption: "Level", width: 90, alignment: "center", customizeText: function (e) { return "Level " + e.value; } },
             {
-                dataField: "Code", caption: "System", minWidth: 190, fixed: true,
-                cellTemplate: function (c, o) {
-                    var r = o.data;
-                    c.append('<span class="np-sys np-sys-' + dnEsc(String(r.Code).toLowerCase()) + '">' + dnEsc(r.Code) + '</span>'
-                        + (r.Active ? "" : ' <span class="np-archived">inactive</span>')
-                        + '<div class="np-name">' + dnEsc(r.Name) + '</div>'
-                        + '<div class="np-kind">' + (r.NumberCode ? "Number code " + dnEsc(r.NumberCode) : "No number code")
-                        + " · " + r.Documents + " doc" + (r.Documents === 1 ? "" : "s") + '</div>');
-                }
-            },
-            npLevelColumn(0), npLevelColumn(1), npLevelColumn(2), npLevelColumn(3),
-            {
-                caption: "Last Change", width: 190, allowSorting: false,
-                cellTemplate: function (c, o) {
-                    var r = o.data;
-                    c.append(r.ChangedDt ? dnEsc(dnDate(r.ChangedDt)) + '<div class="np-kind">' + dnEsc(r.ChangedBy) + '</div>'
-                        : '<span class="np-kind">Never changed</span>');
-                    // a change waiting for its effective date (P7)
-                    if (r.ScheduledLogId) {
-                        $("<div class='np-sched-badge'>").html('<i class="fa fa-clock-o"></i> Changes ' + dnEsc(dnDate(r.ScheduledDate)))
-                            .attr("title", npDescribe(r.ScheduledPatterns) + "\n" + (r.ScheduledBy || "") + ": " + (r.ScheduledReason || ""))
-                            .appendTo(c);
-                    }
-                }
+                dataField: "Template", caption: "Number (Example)", minWidth: 220,
+                cellTemplate: function (c, o) { $(npExampleHtml(o.value, o.data.Level, npSample(o.data.Level - 1))).appendTo(c); }
             },
             {
-                caption: "Action", width: 72, alignment: "center", allowSorting: false,
+                dataField: "Format", caption: "Format", minWidth: 220,
                 cellTemplate: function (c, o) {
-                    $("<button>").attr({ type: "button", title: "More actions" }).addClass("dp-act-kebab")
-                        .html('<i class="fa fa-ellipsis-v"></i>')
-                        .on("click", function (e) { e.stopPropagation(); npRowMenu($(this), o.data); })
-                        .appendTo(c);
+                    $("<div class='np-name'>").text(npFormatName(o.value)).appendTo(c);
+                    $("<div class='fm-template'>").text(o.data.Template || "").appendTo(c);
                 }
-            }
+            },
+            { dataField: "Categories", caption: "Categories", minWidth: 180, customizeText: function (e) { return e.value || "-"; } },
+            { dataField: "Documents", caption: "Documents", width: 110, alignment: "center", dataType: "number" }
         ]
     }));
 }
 
-function npRowMenu($btn, row) {
-    var $menu = buildRowActionMenu();
-    $menu.empty();
-    if (dnCfg.canPattern) {
-        if (row.ScheduledLogId) {
-            $menu.append(menuItem("dp-menu-delete", "fa-times", "Cancel change of " + dnDate(row.ScheduledDate), function () { npCancelScheduled(row); }));
-        } else {
-            $menu.append(menuItem("dp-menu-edit", "fa-pencil", "Change Format", function () { npOpen(row); }));
-        }
-        $menu.append('<li class="divider"></li>');
-    }
-    $menu.append(menuItem("dp-menu-edit", "fa-history", "History", function () { npShowLog(row); }));
-    var offset = $btn.offset();
-    $menu.css({ top: offset.top + $btn.outerHeight() + 4, left: offset.left - $menu.outerWidth() + $btn.outerWidth() }).show();
-}
-
 function npRefreshExamples() {
-    if (!npEditing) return;
-    var changed = false;
+    if (!npState) return;
+    var changed = 0;
     for (var level = 1; level <= 4; level++) {
         var p = $("#npPattern" + level).val(), f = npFormat(p);
-        $("#npExample" + level).replaceWith($(npExampleHtml(f ? f.Template : "", level, npEditing.NumberCode, npSample(npEditing, level - 1)))
+        $("#npExample" + level).replaceWith($(npExampleHtml(f ? f.Template : "", level, npSample(level - 1)))
             .attr({ id: "npExample" + level, title: f ? f.Template : "" }));
-        if (p !== npEditing.Patterns[level - 1]) changed = true;
+        if (p !== npState.Formats[level - 1]) changed += npState.LevelDocuments[level - 1];
     }
-    var warn = changed && npEditing.Documents > 0
-        ? npEditing.Code + " already has " + npEditing.Documents + " document(s). They keep their numbers; only documents created from the effective date follow the new format."
+    var warn = changed > 0
+        ? "The levels you change already have " + changed + " document(s). They keep their numbers; only documents created from the effective date follow the new format."
         : "";
     $("#npWarn").toggle(!!warn).find("span").text(warn);
 }
@@ -192,24 +149,17 @@ function npRefreshEffectiveHint() {
         : "Today: new documents follow the new format at once. Pick the date the revised numbering guideline takes effect to schedule it.");
 }
 
-function npOpen(row) {
-    npEditing = row;
-    $("#npFormTitle").text("Change Format - " + row.Code);
-    $("#npFormSub").text(row.Name + (row.NumberCode ? " · number code " + row.NumberCode : " · no number code"));
+function npOpen() {
+    if (!npState) return;
+    $("#npFormSub").text("The number format of each document level");
     // the formats of the library for each level: active ones (and the one in use, even if deactivated since)
-    var blocked = 0;
     for (var level = 1; level <= 4; level++) {
-        var $sel = $("#npPattern" + level).empty(), current = row.Patterns[level - 1];
-        npFormats.filter(function (f) { return f.Levels.indexOf(level) >= 0 && (f.Active || f.Code === current); }).forEach(function (f) {
-            var needsCode = f.Template.indexOf("{SYSTEM}") >= 0 && !row.NumberCode;
-            if (needsCode) blocked++;
-            $("<option>").val(f.Code).text(f.Name + (needsCode ? " (needs a number code)" : "") + (f.Active ? "" : " (inactive)"))
-                .attr("title", f.Template).prop("disabled", needsCode && f.Code !== current).appendTo($sel);
+        var $sel = $("#npPattern" + level).empty(), current = npState.Formats[level - 1];
+        npFormats.filter(function (f) { return f.Levels.indexOf(level) >= 0 && f.Active || f.Code === current; }).forEach(function (f) {
+            $("<option>").val(f.Code).text(f.Name + (f.Active ? "" : " (inactive)")).attr("title", f.Template).appendTo($sel);
         });
         $sel.val(current);
     }
-    $("#npNoCode").toggle(!row.NumberCode && blocked > 0).find("span").text(row.NumberCode ? ""
-        : row.Code + " has no number code, so formats with {SYSTEM} cannot be chosen. Set its number code in Management System first (e.g. " + row.Code + "), then change the format here.");
     $("#npReason").val("");
     var today = moment().format("YYYY-MM-DD");
     $("#npEffective").attr("min", today).attr("max", moment().add(2, "years").format("YYYY-MM-DD")).val(today);
@@ -219,7 +169,7 @@ function npOpen(row) {
 }
 
 function npSave() {
-    var patterns = [1, 2, 3, 4].map(function (l) { return $("#npPattern" + l).val(); });
+    var formats = [1, 2, 3, 4].map(function (l) { return $("#npPattern" + l).val(); });
     var reason = $.trim($("#npReason").val());
     var effective = $("#npEffective").val();
     if (!effective) { showErrorMesgGrowl("Choose the effective date."); $("#npEffective").focus(); return; }
@@ -228,8 +178,8 @@ function npSave() {
     var later = npIsLater(effective);
     var go = function () {
         var $btn = $("#btn_npSave").prop("disabled", true);
-        $.ajax({ type: "POST", url: dnCfg.urls.savePattern, dataType: "json", traditional: true,
-                 data: { code: npEditing.Code, patterns: patterns, reason: reason, effectiveDate: effective } })
+        $.ajax({ type: "POST", url: dnCfg.urls.saveLevelFormats, dataType: "json", traditional: true,
+                 data: { formats: formats, reason: reason, effectiveDate: effective } })
             .done(function (r) {
                 if (r && r.status === true) { showSuccessMesgGrowl(r.message); $("#modalNpForm").modal("hide"); npLoad(); }
                 else showErrorMesgGrowl((r && r.message) || "Could not save.");
@@ -238,19 +188,21 @@ function npSave() {
             .always(function () { $btn.prop("disabled", false); });
     };
     var when = later ? " from <b>" + dnEsc(moment(effective).format("DD MMM YYYY")) + "</b>" : "";
-    if (npEditing.Documents > 0 || later) {
-        showWarningConfirm("Change the number format of <b>" + dnEsc(npEditing.Code) + "</b>" + when + "? "
-            + (npEditing.Documents > 0 ? "Its " + npEditing.Documents + " document(s) keep their numbers; " : "")
+    if (npState.Documents > 0 || later) {
+        showWarningConfirm("Change the number format" + when + "? "
+            + (npState.Documents > 0 ? "The " + npState.Documents + " document(s) already registered keep their numbers; " : "")
             + "new documents" + (later ? " from that day" : "") + " follow the new format.", go, later ? "Schedule" : "Change");
     } else {
         go();
     }
 }
 
-function npCancelScheduled(row) {
-    showWarningConfirm("Cancel the change of <b>" + dnEsc(row.Code) + "</b> scheduled for <b>" + dnEsc(dnDate(row.ScheduledDate))
+function npCancelScheduled() {
+    var row = npState;
+    if (!row || !row.ScheduledLogId) return;
+    showWarningConfirm("Cancel the change scheduled for <b>" + dnEsc(dnDate(row.ScheduledDate))
         + "</b>? The current format stays.", function () {
-            $.ajax({ type: "POST", url: dnCfg.urls.cancelPattern, dataType: "json", data: { code: row.Code, logId: row.ScheduledLogId } })
+            $.ajax({ type: "POST", url: dnCfg.urls.cancelLevelFormats, dataType: "json", data: { logId: row.ScheduledLogId } })
                 .done(function (r) {
                     if (r && r.status === true) { showSuccessMesgGrowl(r.message); npLoad(); }
                     else showErrorMesgGrowl((r && r.message) || "Could not cancel.");
@@ -265,9 +217,9 @@ function npOpenLog(title) {
     $("#modalNpLog").modal("show");
 }
 
-function npShowLog(row) {
-    npOpenLog("Format History - " + row.Code);
-    $.getJSON(dnCfg.urls.patternLog, { code: row.Code }).done(function (r) {
+function npShowLog() {
+    npOpenLog("Format History");
+    $.getJSON(dnCfg.urls.levelFormatLog).done(function (r) {
         var list = (r && r.status === true && r.data) || [];
         if (!list.length) { $("#npLogBody").html('<div class="np-empty">No change since the format was set up.</div>'); return; }
         var describe = function (csv) { return npDescribe((csv || "").split(",")); };
@@ -279,7 +231,7 @@ function npShowLog(row) {
                 + dnEsc(st.charAt(0).toUpperCase() + st.slice(1)) + "</span></div>"
                 + (g.CANCELLED_DT ? "<div class='np-kind'>by " + dnEsc(g.CANCELLED_BY_NAME) + ", " + dnEsc(dnDate(g.CANCELLED_DT)) + "</div>" : "") + "</td>"
                 + "<td>" + dnEsc(g.CHANGED_BY_NAME) + "</td>"
-                + "<td><div class='np-kind'>" + dnEsc(describe(g.OLD_PATTERNS)) + "</div><div>" + dnEsc(describe(g.NEW_PATTERNS)) + "</div>"
+                + "<td><div class='np-kind'>" + dnEsc(describe(g.OLD_FORMATS)) + "</div><div>" + dnEsc(describe(g.NEW_FORMATS)) + "</div>"
                 + "<div class='np-kind'>" + dnEsc(g.DOCUMENTS) + " document(s) kept their numbers</div></td>"
                 + "<td>" + dnEsc(g.REASON) + "</td></tr>";
         });
@@ -288,7 +240,7 @@ function npShowLog(row) {
 }
 
 // ======================================================================
-// Format Library (P9, 2026-11-26): the templates a system can number its levels with
+// Format Library (P9, 2026-11-26): the templates a level can be numbered with
 // ======================================================================
 var fmGridReady = false, fmEditing = null, fmValidateTimer = null, fmValidateSeq = 0;
 
@@ -322,7 +274,7 @@ function fmInitGrid() {
                 dataField: "Template", caption: "Template / Example", minWidth: 280,
                 cellTemplate: function (c, o) {
                     var f = o.data;
-                    c.append(npExampleHtml(f.Template, f.Levels[0] || 3, "K3L", null));
+                    c.append(npExampleHtml(f.Template, f.Levels[0] || 3));
                     $("<div class='fm-template'>").text(f.Template).appendTo(c);
                 }
             },
@@ -396,7 +348,7 @@ function fmLevels() { return $(".fm-level:checked").map(function () { return par
 // the example at once, the server's check (length with the longest codes, ...) after a pause
 function fmRefreshPreview() {
     var tpl = $.trim($("#fmTemplate").val()), levels = fmLevels();
-    $("#fmExample").html(tpl ? npExampleHtml(tpl, levels[0] || 3, "K3L", null) : "");
+    $("#fmExample").html(tpl ? npExampleHtml(tpl, levels[0] || 3) : "");
     $("#fmCheck").removeClass("ok bad").html('<i class="fa fa-spinner fa-spin"></i> Checking…');
     clearTimeout(fmValidateTimer);
     var seq = ++fmValidateSeq;
@@ -465,7 +417,7 @@ function fmDelete(f) {
 // ======================================================================
 // Counters
 // ======================================================================
-var ncRows = [], ncSystem = "", ncGridReady = false, ncEditing = null, ncReset = false;
+var ncRows = [], ncLevel = "", ncGridReady = false, ncEditing = null, ncReset = false;
 
 function ncLoad() {
     $.getJSON(dnCfg.urls.counters).done(function (r) {
@@ -477,23 +429,23 @@ function ncLoad() {
 
 function ncRenderChips() {
     var counts = {}, unused = 0;
-    ncRows.forEach(function (c) { if (c.System) counts[c.System] = (counts[c.System] || 0) + 1; else unused++; });
+    ncRows.forEach(function (c) { if (c.Level) counts[c.Level] = (counts[c.Level] || 0) + 1; else unused++; });
     var chips = [["", "All", ncRows.length]];
-    Object.keys(counts).sort().forEach(function (s) { chips.push([s, s, counts[s]]); });
+    Object.keys(counts).sort().forEach(function (l) { chips.push([l, "Level " + l, counts[l]]); });
     if (unused) chips.push(["-", "Not used yet", unused]);
     var $c = $("#ncChips").empty();
     chips.forEach(function (x) {
-        $("<button type='button' class='nc-chip'>").toggleClass("active", ncSystem === x[0])
+        $("<button type='button' class='nc-chip'>").toggleClass("active", ncLevel === x[0])
             .html(dnEsc(x[1]) + " <span>" + x[2] + "</span>")
-            .on("click", function () { ncSystem = x[0]; ncRenderChips(); ncApplyFilter(); }).appendTo($c);
+            .on("click", function () { ncLevel = x[0]; ncRenderChips(); ncApplyFilter(); }).appendTo($c);
     });
 }
 
 function ncApplyFilter() {
     var q = $.trim($("#ncSearch").val() || "").toLowerCase();
     var list = ncRows.filter(function (c) {
-        if (ncSystem === "-" && c.System) return false;
-        if (ncSystem && ncSystem !== "-" && c.System !== ncSystem) return false;
+        if (ncLevel === "-" && c.Level) return false;
+        if (ncLevel && ncLevel !== "-" && String(c.Level) !== ncLevel) return false;
         return !q || (c.Code || "").toLowerCase().indexOf(q) >= 0 || (c.Category || "").toLowerCase().indexOf(q) >= 0;
     });
     if (!ncGridReady) ncInitGrid();
@@ -519,13 +471,12 @@ function ncInitGrid() {
                 }
             },
             {
-                dataField: "System", caption: "System", width: 90, alignment: "center",
+                dataField: "Level", caption: "Level", width: 110, alignment: "center",
                 cellTemplate: function (c, o) {
-                    if (o.value) $("<span class='np-sys np-sys-" + dnEsc(String(o.value).toLowerCase()) + "'>").text(o.value).appendTo(c);
+                    if (o.value) c.text("Level " + o.value);
                     else $("<span class='np-kind'>").text("not used yet").appendTo(c);
                 }
             },
-            { dataField: "Level", caption: "Level", width: 70, alignment: "center", customizeText: function (e) { return e.value ? "L" + e.value : "-"; } },
             { dataField: "Category", caption: "Category", width: 95, alignment: "center", customizeText: function (e) { return e.value || "-"; } },
             { dataField: "LastNo", caption: "Last Number", width: 105, alignment: "center", dataType: "number" },
             { dataField: "NextNumber", caption: "Next Number", minWidth: 190, cellTemplate: function (c, o) { $("<span class='np-num nc-next'>").text(o.value).appendTo(c); } },
@@ -643,7 +594,7 @@ function ncShowLog(row) {
 // ======================================================================
 var npMapLoaded = false;
 function npMapParams() {
-    return { system: $("#npMapSystem").val() || "", from: $("#npMapFrom").val() || "", to: $("#npMapTo").val() || "" };
+    return { from: $("#npMapFrom").val() || "", to: $("#npMapTo").val() || "" };
 }
 
 function npLoadMapping() {
@@ -654,7 +605,7 @@ function npLoadMapping() {
     $.getJSON(dnCfg.urls.mapping, p).done(function (r) {
         var list = (r && r.status === true && r.data) || [];
         if (!list.length) { $("#npMapBody").html('<div class="np-empty">No document was renumbered in this period.</div>'); return; }
-        var html = '<table class="np-table"><thead><tr><th>Old Number</th><th></th><th>New Number</th><th>Document Name</th><th>System</th>'
+        var html = '<table class="np-table"><thead><tr><th>Old Number</th><th></th><th>New Number</th><th>Document Name</th>'
             + '<th>Department</th><th>Rev.</th><th>Changed</th><th>Status</th></tr></thead><tbody>';
         list.forEach(function (m) {
             html += "<tr><td><span class='np-num'>" + dnEsc(m.OldCode) + "</span></td>"
@@ -662,7 +613,6 @@ function npLoadMapping() {
                 + "<td><span class='np-num'>" + dnEsc(m.NewCode) + "</span>"
                 + (m.CurrentCode && m.CurrentCode !== m.NewCode ? "<div class='np-kind'>Current: " + dnEsc(m.CurrentCode) + "</div>" : "") + "</td>"
                 + "<td>" + dnEsc(m.Title) + "<div class='np-kind'>" + dnEsc([m.Category, m.Level ? "Level " + m.Level : ""].filter(Boolean).join(" · ")) + "</div></td>"
-                + "<td>" + dnEsc(m.System) + "</td>"
                 + "<td>" + dnEsc(m.Department) + "</td>"
                 + "<td>" + dnEsc(m.Revision != null ? ("0" + m.Revision).slice(-2) : "") + "</td>"
                 + "<td>" + dnEsc(dnDate(m.ChangedDt)) + "<div class='np-kind'>" + dnEsc(m.ChangedBy) + "</div></td>"
@@ -697,7 +647,9 @@ $(document).ready(function () {
     $(".np-pattern").on("change", npRefreshExamples);
     $("#btn_npSave").on("click", npSave);
     $("#npEffective").on("change input", npRefreshEffectiveHint);
-    $("#npShowInactive").on("change", function () { npShowInactive = this.checked; npRender(); });
+    $("#btn_npChange").on("click", npOpen);
+    $("#btn_npHistory").on("click", npShowLog);
+    $("#btn_npCancelSched").on("click", npCancelScheduled);
     $("#npRefresh").on("click", npLoad);
 
     // Format Library
@@ -710,7 +662,7 @@ $(document).ready(function () {
 
     // Counters
     $("#ncSearch").on("input", ncApplyFilter);
-    $("#ncClear").on("click", function () { $("#ncSearch").val(""); ncSystem = ""; ncRenderChips(); ncApplyFilter(); });
+    $("#ncClear").on("click", function () { $("#ncSearch").val(""); ncLevel = ""; ncRenderChips(); ncApplyFilter(); });
     $("#ncRefresh").on("click", ncLoad);
     $("#ncExport").on("click", function () { window.location = dnCfg.urls.countersExcel; });
     $("#ncLastNo").on("input change", ncRefreshPreview);

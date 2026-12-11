@@ -55,9 +55,9 @@ namespace DMS.Services
                     ? document.NEXT_REVIEW_DATE.Value.ToString("dddd, d MMMM yyyy", cultureInfo)
                     : "-";
 
-                // the creator and the Document Control of this document's management system
+                // the creator and the Document Control users
                 List<User> recipients = NotificationRecipientService.ForUsernames(db, document.DOCUMENT_CREATOR)
-                    .Concat(NotificationRecipientService.ForDocumentControl(db, document.DOCUMENT_TRANSACTION_ID))
+                    .Concat(NotificationRecipientService.ForDocumentControl(db))
                     .GroupBy(x => x.USERNAME, StringComparer.OrdinalIgnoreCase)
                     .Select(x => x.First())
                     .ToList();

@@ -44,7 +44,7 @@ namespace DMS.Services
                 return;
             }
 
-            // external documents have no management system, so every Document Control user is told
+            // every Document Control user is told
             List<User> documentControlUsers = NotificationRecipientService.WithEmailSetting(db,
                 userRepo.Search(new User(), db, null, null).Where(x => x.DOCUMENT_CONTROL_ACCESS == "1").ToList());
 

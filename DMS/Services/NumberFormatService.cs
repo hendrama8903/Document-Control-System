@@ -7,8 +7,8 @@ namespace DMS.Services
     /// Number formats (Document Numbering P9, 2026-11-26): the shape of a document number as a template
     /// of tokens and literal text (TB_M_NUMBER_FORMAT, SQL/DocumentNumbering_P9_NumberFormat_Migration.sql).
     /// The database builds numbers from it (fn_NumberFormat_Key / _Compose); this class lists, validates
-    /// and saves formats. A management system picks one format per level in Number Format (with an
-    /// effective date). The five former patterns are built-in formats with their old codes. A format that
+    /// and saves formats. Each document level has one format, chosen in Number Format (with an
+    /// effective date). The former patterns are built-in formats with their old codes. A format that
     /// was ever assigned keeps its template for good - make a new format instead - so every number
     /// already given can still be traced to the format that made it.
     /// </summary>
@@ -19,7 +19,6 @@ namespace DMS.Services
         {
             ("COMPANY", "Company code (System Master)", "HMMI"),
             ("CATEGORY", "Document category", "SOP"),
-            ("SYSTEM", "Number code of the management system", "K3L"),
             ("YEAR", "Year of the document date", DateTime.Today.Year.ToString()),
             ("YY", "Year of the document date, 2 digits", DateTime.Today.ToString("yy")),
             ("MONTH", "Month of the document date, 2 digits", DateTime.Today.ToString("MM")),
@@ -27,7 +26,6 @@ namespace DMS.Services
             ("DIVISION", "Division of the document", "QCD"),
             ("DEPARTMENT", "Department of the document", "PQA"),
             ("SECTION", "Section of the document", "01"),
-            ("PARENT", "Category and number of the parent document (optional)", "PRO-001"),
             ("SEQ", "Running number; {SEQ:4} = 4 digits (default 3)", "001")
         };
 
@@ -46,7 +44,7 @@ namespace DMS.Services
             public bool BuiltIn { get; set; }
             public bool Active { get; set; }
             public int SortNo { get; set; }
-            /// <summary>Where it is assigned now ("QMS L1", "K3L L2") and where a scheduled change puts it.</summary>
+            /// <summary>Where it is assigned now ("Level 1") and where a scheduled change puts it.</summary>
             public List<string> UsedBy { get; set; } = new List<string>();
             public List<string> ScheduledFor { get; set; } = new List<string>();
             /// <summary>Ever assigned (now, scheduled or in the pattern log): its template and levels stay.</summary>
@@ -61,13 +59,13 @@ namespace DMS.Services
 
         public static List<Format> List(DBContext db)
         {
-            MgmtSystemService.ApplyDuePatterns(db);
+            NumberLevelService.ApplyDue(db);
             var formats = OrgChangeService.Query(db, @"
                 SELECT F.FORMAT_CODE, F.FORMAT_NAME, F.TEMPLATE, F.DESCRIPTION, F.LEVELS, F.IS_BUILTIN, F.IS_ACTIVE, F.SORT_NO,
                        ISNULL(F.CHANGED_BY, F.CREATED_BY) AS CHANGED_BY, ISNULL(F.CHANGED_DT, F.CREATED_DT) AS CHANGED_DT,
-                       CASE WHEN EXISTS (SELECT 1 FROM dbo.TB_M_MGMT_SYSTEM_PATTERN_LOG G
-                                         WHERE ',' + G.NEW_PATTERNS + ',' LIKE '%,' + F.FORMAT_CODE + ',%'
-                                            OR ',' + G.OLD_PATTERNS + ',' LIKE '%,' + F.FORMAT_CODE + ',%') THEN 1 ELSE 0 END AS IN_LOG
+                       CASE WHEN EXISTS (SELECT 1 FROM dbo.TB_M_NUMBER_LEVEL_LOG G
+                                         WHERE ',' + G.NEW_FORMATS + ',' LIKE '%,' + F.FORMAT_CODE + ',%'
+                                            OR ',' + G.OLD_FORMATS + ',' LIKE '%,' + F.FORMAT_CODE + ',%') THEN 1 ELSE 0 END AS IN_LOG
                 FROM dbo.TB_M_NUMBER_FORMAT F
                 ORDER BY F.IS_BUILTIN DESC, F.SORT_NO, F.FORMAT_CODE")
                 .Select(r => new Format
@@ -85,17 +83,13 @@ namespace DMS.Services
                     Locked = Convert.ToInt32(r["IN_LOG"]) == 1
                 }).ToList();
 
-            // where each one is used now (the system's effective format per level) and scheduled
-            foreach (var s in MgmtSystemService.PatternRows(db))
+            // where each one is used now and where a scheduled change puts it
+            var levels = NumberLevelService.Get(db);
+            for (int i = 0; i < 4; i++)
             {
-                for (int i = 0; i < 4; i++)
-                {
-                    var now = formats.FirstOrDefault(f => f.Code == s.Patterns[i]);
-                    if (now != null) now.UsedBy.Add(s.Code + " L" + (i + 1));
-                    string later = s.ScheduledPatterns != null && i < s.ScheduledPatterns.Length ? s.ScheduledPatterns[i] : null;
-                    var next = formats.FirstOrDefault(f => f.Code == later);
-                    if (next != null && later != s.Patterns[i]) next.ScheduledFor.Add(s.Code + " L" + (i + 1));
-                }
+                formats.FirstOrDefault(f => f.Code == levels.Formats[i])?.UsedBy.Add("Level " + (i + 1));
+                string later = levels.ScheduledFormats != null && i < levels.ScheduledFormats.Length ? levels.ScheduledFormats[i] : null;
+                if (later != levels.Formats[i]) formats.FirstOrDefault(f => f.Code == later)?.ScheduledFor.Add("Level " + (i + 1));
             }
             foreach (var f in formats) f.Locked = f.Locked || f.BuiltIn || f.UsedBy.Count > 0 || f.ScheduledFor.Count > 0;
             return formats;
@@ -105,7 +99,7 @@ namespace DMS.Services
 
         /// <summary>
         /// Checks a template: one sequence ({SEQ} or {SEQ:n}, 1-6 digits), a {CATEGORY}, known tokens,
-        /// plain separators, {PARENT} only for Level 4, and a number that fits 25 characters with the
+        /// plain separators, and a number that fits 25 characters with the
         /// longest codes in use. Returns an error, or null.
         /// </summary>
         public static string Validate(DBContext db, string template, int[] levels)
@@ -129,8 +123,6 @@ namespace DMS.Services
                 return "Each token may appear once.";
             if (matches.Count(m => m.Groups[1].Value == "SEQ") != 1) return "The template needs one running number: {SEQ} or {SEQ:4}.";
             if (!matches.Any(m => m.Groups[1].Value == "CATEGORY")) return "The template needs {CATEGORY}: numbers of different categories must not meet.";
-            if (matches.Any(m => m.Groups[1].Value == "PARENT") && levels.Any(l => l != 4))
-                return "{PARENT} is for Level 4 forms only (they are numbered under a Level 2-3 document).";
 
             string literal = TokenPattern.Replace(template, "|");
             if (literal.Contains('{') || literal.Contains('}')) return "A '{' or '}' outside a token - check the spelling of the tokens.";
@@ -152,18 +144,15 @@ namespace DMS.Services
                     (SELECT MAX(LEN(SYSTEM_CODE)) FROM dbo.TB_M_SYSTEM WHERE SYSTEM_TYPE = 'COMPANY_CODE') AS CO,
                     (SELECT MAX(LEN(SYSTEM_CODE)) FROM dbo.TB_M_SYSTEM WHERE SYSTEM_TYPE = 'PROCESS_CODE') AS PR,
                     (SELECT MAX(LEN(DOCUMENT_CODE)) FROM dbo.TB_M_DOCUMENT WHERE ISNULL(DELETE_FLAG, 0) <> 2) AS CA,
-                    (SELECT MAX(LEN(NUMBER_CODE)) FROM dbo.TB_M_MGMT_SYSTEM) AS SY,
                     (SELECT MAX(LEN(DIVISION_CODE)) FROM dbo.TB_M_DIVISION WHERE ISNULL(DELETE_FLAG, 0) <> 2) AS DV,
                     (SELECT MAX(LEN(DEPARTMENT_CODE)) FROM dbo.TB_M_DEPARTMENT WHERE ISNULL(DELETE_FLAG, 0) <> 2) AS DP,
                     (SELECT MAX(LEN(SECTION_CODE)) FROM dbo.TB_M_SECTION WHERE ISNULL(DELETE_FLAG, 0) <> 2) AS SC").FirstOrDefault();
             string X(string col, int fallback) => new string('X', r?[col] is int n && n > 0 ? n : fallback);
             return new Dictionary<string, string>
             {
-                ["COMPANY"] = X("CO", 4), ["PROCESS"] = X("PR", 2), ["CATEGORY"] = X("CA", 3), ["SYSTEM"] = X("SY", 3),
+                ["COMPANY"] = X("CO", 4), ["PROCESS"] = X("PR", 2), ["CATEGORY"] = X("CA", 3),
                 ["DIVISION"] = X("DV", 3), ["DEPARTMENT"] = X("DP", 3), ["SECTION"] = X("SC", 2),
-                ["YEAR"] = "2026", ["YY"] = "26", ["MONTH"] = "12",
-                // the parent part: its category and the 3-digit number of the parent
-                ["PARENT"] = X("CA", 3) + "-000"
+                ["YEAR"] = "2026", ["YY"] = "26", ["MONTH"] = "12"
             };
         }
 

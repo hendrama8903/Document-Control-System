@@ -1,6 +1,6 @@
 @* Master Data > Document Numbering, redesigned 2026-11-25 (P8): three tabs with one job each.
    Number Format (rarely changed, admin) / Counters (the last number per prefix) / Number Mapping (report).
-   Logic: Controllers/MSequenceController, Services/MgmtSystemService (format, mapping), NumberCounterService. *@
+   Logic: Controllers/MSequenceController, Services/NumberLevelService (format, mapping), NumberFormatService, NumberCounterService. *@
 <link rel="stylesheet" href="~/css/devextreme/dx.light.css" asp-append-version="true" />
 <script src="~/js/devextreme/dx.custom.js" asp-append-version="true"></script>
 <link rel="stylesheet" href="~/css/views/MSequence/Index.css" asp-append-version="true" />
@@ -20,15 +20,27 @@
         @* ---------- Number Format ---------- *@
         <div class="dn-pane active" id="paneFormat">
             <div class="dn-intro">
-                The format each management system numbers a level with (formats: Format Library tab). One row per system in
-                <a href="@Url.Action("Index", "ManagementSystem")">Management System</a> - add or remove a system there.
+                The format each document level is numbered with (formats: Format Library tab).
                 A change applies to new documents only; numbers already given stay.
             </div>
             <div class="nc-toolbar">
-                <label class="np-inactive-toggle" id="npInactiveWrap" style="display:none;"><input type="checkbox" id="npShowInactive" /> <span id="npInactiveText">Show inactive systems</span></label>
+                <div class="np-format-tools">
+                    @if ((bool)ViewData["Pattern"])
+                    {
+                        <button type="button" class="dp-btn dp-btn-primary" id="btn_npChange"><i class="fa fa-pencil"></i> Change Format</button>
+                    }
+                    <button type="button" class="dp-btn dp-btn-outline" id="btn_npHistory"><i class="fa fa-history"></i> History</button>
+                    <span class="np-kind" id="npLastChange"></span>
+                </div>
                 <div class="nc-right">
                     <button type="button" class="dp-icon-btn" id="npRefresh" title="Refresh"><i class="fa fa-refresh"></i></button>
                 </div>
+            </div>
+            <div class="np-sched" id="npSched" style="display:none;"><i class="fa fa-clock-o"></i> <span></span>
+                @if ((bool)ViewData["Pattern"])
+                {
+                    <button type="button" class="np-sched-cancel" id="btn_npCancelSched">Cancel Change</button>
+                }
             </div>
             <div class="dms-grid"><div id="npGrid"></div></div>
         </div>
@@ -36,9 +48,9 @@
         @* ---------- Format Library (P9, 2026-11-26) ---------- *@
         <div class="dn-pane" id="paneLibrary">
             <div class="dn-intro">
-                The number formats a system can choose per level. A format is a template of parts and separators, e.g.
+                The number formats a level can use. A format is a template of parts and separators, e.g.
                 <code>{COMPANY}/{CATEGORY}/{YEAR}/{SEQ:3}</code>. A format that has been used keeps its template, so every number
-                already given can be traced - duplicate it to make a variant. Choose a format for a system in Number Format.
+                already given can be traced - duplicate it to make a variant. Choose the format of a level in Number Format.
             </div>
             <div class="nc-toolbar">
                 <div>
@@ -80,10 +92,6 @@
             </div>
             <div class="np-map-filter">
                 <div>
-                    <label class="np-label" for="npMapSystem">System</label>
-                    <select id="npMapSystem" class="form-control"><option value="">All</option></select>
-                </div>
-                <div>
                     <label class="np-label" for="npMapFrom">Changed From</label>
                     <input type="date" id="npMapFrom" class="form-control" />
                 </div>
@@ -122,9 +130,6 @@
                         <span class="np-example" id="npExample@(level)"></span>
                     </div>
                 }
-                @* no number code: the system-code patterns cannot be chosen - say why and where to set it *@
-                <div class="np-info" id="npNoCode" style="display:none;"><i class="fa fa-info-circle"></i> <span></span>
-                    <a href="@Url.Action("Index", "ManagementSystem")">Open Management System</a></div>
                 <div class="np-warn" id="npWarn" style="display:none;"><i class="fa fa-exclamation-triangle"></i> <span></span></div>
                 <label class="np-label" for="npEffective">Effective Date <span class="text-red">*</span></label>
                 <input type="date" id="npEffective" class="form-control np-date" />
@@ -196,7 +201,7 @@
                     </div>
                 </div>
                 <div class="np-hint">Rules: one running number <code>{SEQ}</code> (or <code>{SEQ:4}</code> for 4 digits), a <code>{CATEGORY}</code>,
-                    separators / - . _ between codes, <code>{PARENT}</code> for Level 4 only, and at most 25 characters with the longest codes in use.</div>
+                    separators / - . _ between codes, and at most 25 characters with the longest codes in use.</div>
             </div>
             <div class="np-modal-foot">
                 <button type="button" class="dp-btn dp-btn-outline" data-dismiss="modal"><i class="fa fa-times"></i> Close</button>
@@ -258,10 +263,10 @@
         canEdit: @(((bool)ViewData["Edit"]) ? "true" : "false"),
         canReset: @(((bool)ViewData["Reset"]) ? "true" : "false"),
         urls: {
-            patterns: "@Url.Action("Patterns", "MSequence")",
-            savePattern: "@Url.Action("SavePattern", "MSequence")",
-            patternLog: "@Url.Action("PatternLog", "MSequence")",
-            cancelPattern: "@Url.Action("CancelPattern", "MSequence")",
+            levelFormats: "@Url.Action("LevelFormats", "MSequence")",
+            saveLevelFormats: "@Url.Action("SaveLevelFormats", "MSequence")",
+            levelFormatLog: "@Url.Action("LevelFormatLog", "MSequence")",
+            cancelLevelFormats: "@Url.Action("CancelLevelFormats", "MSequence")",
             mapping: "@Url.Action("NumberMapping", "MSequence")",
             mappingExcel: "@Url.Action("NumberMappingExcel", "MSequence")",
             counters: "@Url.Action("Counters", "MSequence")",

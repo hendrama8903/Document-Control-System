@@ -70,10 +70,8 @@ border-bottom: 1px solid #EEF1F5 !important;
    }
    .tpl-footer i { color: #2450D8; }
 
-   /* grouped by management system, categories without a template greyed (2026-11-27) */
+   /* categories without a template greyed (2026-11-27) */
    .tpl-count:not(:empty) { display: inline-block; margin-left: 6px; padding: 0 8px; border-radius: 999px; background: #EAF1FD; color: #1C3FA6; font-weight: 600; font-size: 11px; }
-   .tpl-table tbody tr.tpl-group td { background: #F9FAFB; color: #475467; font-size: 11px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; padding: 7px 10px; }
-   .tpl-table tbody tr.tpl-group:hover { background: none; }
    .tpl-table tbody tr.tpl-missing td { color: #98A2B3; }
    .tpl-table tbody tr.tpl-missing .tpl-doc-code { color: #98A2B3; font-weight: 500; }
    .tpl-table tbody tr.tpl-missing .tpl-doc-code i { color: #D0D5DD; }

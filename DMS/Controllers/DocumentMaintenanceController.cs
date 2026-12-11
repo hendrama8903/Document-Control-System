@@ -186,40 +186,32 @@ namespace DMS.Controllers
                         .ToList()
                     : new List<string>();
 
-                // template files are named by their key: QMS the code, other systems SYSTEM_CODE (P3)
-                var fileByKey = files.ToDictionary(f => System.IO.Path.GetFileNameWithoutExtension(f), StringComparer.OrdinalIgnoreCase);
+                // template files are named by the category code
+                var fileByCode = files.ToDictionary(f => System.IO.Path.GetFileNameWithoutExtension(f), StringComparer.OrdinalIgnoreCase);
 
-                // Every active category of an active management system (2026-11-27), not only the
+                // Every active category (2026-11-27), not only the
                 // ones with a file, so a missing template shows as missing instead of not at all.
                 // Level 4 forms are printed as filled in and have no template, unless one was uploaded.
                 var categories = Services.OrgChangeService.Query(db,
-                    "SELECT D.DOCUMENT_CODE, D.DOCUMENT_NAME, D.LEVEL, ISNULL(NULLIF(D.MGMT_SYSTEM, ''), 'QMS') AS MGMT_SYSTEM, " +
-                    "       ISNULL(M.SORT_NO, 99) AS SORT_NO " +
-                    "FROM TB_M_DOCUMENT D " +
-                    "LEFT JOIN TB_M_MGMT_SYSTEM M ON M.MGMT_SYSTEM_CODE = ISNULL(NULLIF(D.MGMT_SYSTEM, ''), 'QMS') " +
-                    "WHERE ISNULL(D.DELETE_FLAG, 0) = 0 AND ISNULL(M.IS_ACTIVE, 1) = 1");
+                    "SELECT D.DOCUMENT_CODE, D.DOCUMENT_NAME, D.LEVEL FROM TB_M_DOCUMENT D WHERE ISNULL(D.DELETE_FLAG, 0) = 0");
 
                 var list = new List<object>();
                 var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var c in categories
-                    .OrderBy(r => Convert.ToInt32(r["SORT_NO"]))
-                    .ThenBy(r => r["LEVEL"] == null ? 9 : Convert.ToInt32(r["LEVEL"]))
+                    .OrderBy(r => r["LEVEL"] == null ? 9 : Convert.ToInt32(r["LEVEL"]))
                     .ThenBy(r => r["DOCUMENT_CODE"]?.ToString()))
                 {
-                    string system = c["MGMT_SYSTEM"].ToString();
                     string code = c["DOCUMENT_CODE"]?.ToString() ?? "";
-                    string key = Services.MgmtSystemService.TemplateKey(system, code);
                     int level = c["LEVEL"] == null ? 0 : Convert.ToInt32(c["LEVEL"]);
-                    fileByKey.TryGetValue(key, out string file);
+                    fileByCode.TryGetValue(code, out string file);
                     if (file == null && level >= 4) continue;
-                    if (!listed.Add(key)) continue;
+                    if (!listed.Add(code)) continue;
 
                     var info = file != null ? new System.IO.FileInfo(file) : null;
                     list.Add(new
                     {
-                        key,
+                        key = code,
                         code,
-                        system,
                         level,
                         name = c["DOCUMENT_NAME"]?.ToString() ?? code,
                         hasFile = info != null,
@@ -696,16 +688,12 @@ namespace DMS.Controllers
                     pageInt = 1;
                 }
 
-                // one entry per category: a code may repeat across management systems (P3, 2026-11-20),
-                // so a non-QMS category shows its system (K3L · PRO)
                 IList<DocumentMaster> dataList = documentMasterRepo.Search(oDocumentMaster, db, pageInt, int.Parse(pageLimit));
-                var categorySystems = Services.MgmtSystemService.CategorySystems(db);
 
                 var list = new List<Select2>();
                 foreach (var data in dataList)
                 {
-                    string system = data.DOCUMENT_ID != null && categorySystems.TryGetValue(data.DOCUMENT_ID.Value, out var s) ? s : "QMS";
-                    list.Add(new Select2() { text = Services.MgmtSystemService.CategoryLabel(system, data.DOCUMENT_CODE), id = string.Concat(data.DOCUMENT_ID.ToString(), "|", data.LEVEL.ToString()) });
+                    list.Add(new Select2() { text = data.DOCUMENT_CODE, id = string.Concat(data.DOCUMENT_ID.ToString(), "|", data.LEVEL.ToString()) });
                 }
                 return Json(new { status = true, items = list });
             }
@@ -715,8 +703,7 @@ namespace DMS.Controllers
             }
         }
 
-        // mgmtSystem (P3, 2026-11-20): only the categories of the system chosen in the form
-        public JsonResult GetDocumentCodeByLevel(string q, string pageLimit, string page, string param, string mgmtSystem = null)
+        public JsonResult GetDocumentCodeByLevel(string q, string pageLimit, string page, string param)
         {
             try
             {
@@ -730,9 +717,6 @@ namespace DMS.Controllers
                 if (param != null)
                     oDocumentMaster.LEVEL = int.Parse(param);
 
-                if (!string.IsNullOrWhiteSpace(mgmtSystem))
-                    oDocumentMaster.MGMT_SYSTEM = mgmtSystem.Trim();
-
                 int result, pageInt;
 
                 if (int.TryParse(page, out result))
@@ -744,16 +728,12 @@ namespace DMS.Controllers
                     pageInt = 1;
                 }
 
-                // one entry per category: a code may repeat across management systems (P3, 2026-11-20),
-                // so a non-QMS category shows its system (K3L · PRO)
                 IList<DocumentMaster> dataList = documentMasterRepo.Search(oDocumentMaster, db, pageInt, int.Parse(pageLimit));
-                var categorySystems = Services.MgmtSystemService.CategorySystems(db);
 
                 var list = new List<Select2>();
                 foreach (var data in dataList)
                 {
-                    string system = data.DOCUMENT_ID != null && categorySystems.TryGetValue(data.DOCUMENT_ID.Value, out var s) ? s : "QMS";
-                    list.Add(new Select2() { text = Services.MgmtSystemService.CategoryLabel(system, data.DOCUMENT_CODE), id = string.Concat(data.DOCUMENT_ID.ToString(), "|", data.LEVEL.ToString()) });
+                    list.Add(new Select2() { text = data.DOCUMENT_CODE, id = string.Concat(data.DOCUMENT_ID.ToString(), "|", data.LEVEL.ToString()) });
                 }
                 return Json(new { status = true, items = list });
             }
@@ -776,14 +756,12 @@ namespace DMS.Controllers
         }
 
         public JsonResult GetManualNoPrefix(int? levelCode, string division, int? departmentId, string sectionCode,
-            int? documentId, string processCode, string companyCode, DateTime? documentDate, string mgmtSystem = null,
-            string parentDocumentCode = null)
+            int? documentId, string processCode, string companyCode, DateTime? documentDate)
         {
             try
             {
                 string prefix = documentMaintenanceRepo.GetManualNoPrefix(
-                    levelCode, division, departmentId, sectionCode, documentId, processCode, companyCode, documentDate, db, mgmtSystem,
-                    parentDocumentCode);
+                    levelCode, division, departmentId, sectionCode, documentId, processCode, companyCode, documentDate, db);
 
                 if (string.IsNullOrEmpty(prefix))
                 {
@@ -798,28 +776,12 @@ namespace DMS.Controllers
             }
         }
 
-        /// <summary>Management systems the login user may create documents in (form, 2026-11-19).</summary>
+        /// <summary>The number template of Level 1-4: the form asks the parts it uses ({PROCESS}).</summary>
         [HttpGet]
-        public JsonResult GetMgmtSystemOptions()
+        public JsonResult GetNumberTemplates()
         {
             if (GetLoginUsername() == null) return Json(new { status = false, message = "Session expired." });
-            return Json(new { status = true, items = Services.MgmtSystemService.CreatableSystems(db, GetLoginUsername()) });
-        }
-
-        /// <summary>Parent documents a new Level 4 form of this system may be numbered from (P2, 2026-11-20).</summary>
-        [HttpGet]
-        public JsonResult GetParentDocuments(string mgmtSystem, string q)
-        {
-            if (GetLoginUsername() == null) return Json(new { status = false, message = "Session expired." });
-            return Json(new { status = true, items = Services.MgmtSystemService.ParentDocuments(db, mgmtSystem, q) });
-        }
-
-        /// <summary>The management system of the document being revised (it keeps it).</summary>
-        [HttpGet]
-        public JsonResult GetDocumentMgmtSystem(string documentCode)
-        {
-            if (GetLoginUsername() == null) return Json(new { status = false, message = "Session expired." });
-            return Json(new { status = true, system = Services.MgmtSystemService.OfDocument(db, documentCode) });
+            return Json(new { status = true, templates = Services.NumberLevelService.Templates(db) });
         }
 
         /// <summary>
@@ -987,11 +949,10 @@ namespace DMS.Controllers
                 if (documentId != null)
                 {
                     var row = Services.OrgChangeService.Query(db,
-                        "SELECT DOCUMENT_CODE, ISNULL(NULLIF(MGMT_SYSTEM, ''), 'QMS') AS MGMT_SYSTEM FROM TB_M_DOCUMENT WHERE DOCUMENT_ID = @id",
+                        "SELECT DOCUMENT_CODE FROM TB_M_DOCUMENT WHERE DOCUMENT_ID = @id",
                         ("@id", documentId.Value)).FirstOrDefault();
-                    if (row != null)
+                    if (row?["DOCUMENT_CODE"] is string key)
                     {
-                        string key = Services.MgmtSystemService.TemplateKey(row["MGMT_SYSTEM"].ToString(), row["DOCUMENT_CODE"]?.ToString());
                         string folder = Path.Combine(Environment.WebRootPath, "document", "Template");
                         if (System.IO.File.Exists(Path.Combine(folder, key + ".xls")) || System.IO.File.Exists(Path.Combine(folder, key + ".xlsx")))
                             templateKey = key;
@@ -1881,10 +1842,9 @@ namespace DMS.Controllers
                                 .Replace("{DOCUMENT_CODE}", documentMaintenance.DOCUMENT_CODE),
                         };
 
-                        // Management System (2026-11-19): the Document Control of this document's system
-                        var systemControllers = Services.DocumentAccessService.DocumentControlUsernamesFor(db, documentMaintenance.DOCUMENT_TRANSACTION_ID);
+                        var documentControllers = Services.DocumentAccessService.DocumentControlUsernames(db);
                         documentControlAccessUsers = UserRepo.Instance.Search(new User(), db, null, null)
-                            .Where(obj => systemControllers.Contains(obj.USERNAME) && obj.USERNAME != GetLoginUsername()).ToList();
+                            .Where(obj => documentControllers.Contains(obj.USERNAME) && obj.USERNAME != GetLoginUsername()).ToList();
 
                         foreach (User user in documentControlAccessUsers)
                         {
@@ -1915,14 +1875,14 @@ namespace DMS.Controllers
 
         /// <summary>
         /// What the document viewer shows next to the number in its header (2026-11-26): status, the
-        /// document date, the owning department, the system and the copy the stamps make of it. JSON for
+        /// document date, the owning department and the copy the stamps make of it. JSON for
         /// the view, which hands it to the popup around it.
         /// </summary>
         private string BookViewerInfo(int? transactionId, string master, string controlled, string obsolete, bool rejectedByQms = false)
         {
             var r = transactionId == null ? null : Services.OrgChangeService.Query(db, @"
                 SELECT D.DOCUMENT_CODE, D.DOCUMENT_TRANSACTION_NAME, D.REVISION, D.DOCUMENT_DATE, D.DEPARTMENT_NAME,
-                       ISNULL(D.MGMT_SYSTEM, 'QMS') AS MGMT_SYSTEM, ISNULL(S.SYSTEM_VALUE, D.STATUS) AS STATUS_NAME, D.STATUS
+                       ISNULL(S.SYSTEM_VALUE, D.STATUS) AS STATUS_NAME, D.STATUS
                 FROM dbo.TB_R_DOCUMENT D
                 LEFT JOIN dbo.TB_M_SYSTEM S ON S.SYSTEM_TYPE = 'DOC_STATUS' AND S.SYSTEM_CODE = D.STATUS
                 WHERE D.DOCUMENT_TRANSACTION_ID = @ID", ("@ID", transactionId.Value)).FirstOrDefault();
@@ -1939,7 +1899,6 @@ namespace DMS.Controllers
                 statusCode = rejectedByQms ? "2" : obsolete != null ? "4" : (r?["STATUS"] as string)?.Trim(),
                 date = (r?["DOCUMENT_DATE"] as DateTime?)?.ToString("dd MMM yyyy"),
                 department = r?["DEPARTMENT_NAME"] as string,
-                system = r?["MGMT_SYSTEM"] as string,
                 copy
             });
         }
@@ -3054,7 +3013,7 @@ namespace DMS.Controllers
             string username = GetLoginUsername();
             if (string.IsNullOrEmpty(username)) return Unauthorized();
             bool hasFunction = HttpContext.Session.GetString("functionList")?.Contains("P4D-STAMPLAYOUT") == true;
-            if (!hasFunction || !Services.DocumentAccessService.IsDocumentControlFor(db, username, documentTransactionId)) return Forbid();
+            if (!hasFunction || !Services.DocumentAccessService.IsDocumentControl(db, username)) return Forbid();
 
             try
             {
@@ -3107,8 +3066,8 @@ namespace DMS.Controllers
                     return Content(PreviewMessagePage(title, "Baris Print Request tidak ditemukan."), "text/html; charset=utf-8");
                 if (header.STATUS != "2")
                     return Content(PreviewMessagePage(title, "Print Request ini belum disetujui QMS."), "text/html; charset=utf-8");
-                // Management System (2026-11-19): only the Document Control of the document's system prints it
-                if (!Services.DocumentAccessService.IsDocumentControlFor(db, username, line.DOCUMENT_TRANSACTION_ID))
+                // only Document Control prints it
+                if (!Services.DocumentAccessService.IsDocumentControl(db, username))
                     return Content(PreviewMessagePage(title, "Dokumen ini dicetak oleh Document Control sistem manajemennya."), "text/html; charset=utf-8");
 
                 bool isReprint = line.PRINT_STATUS == "1";
@@ -3486,7 +3445,7 @@ namespace DMS.Controllers
             bool isMaster = viewerType == "2"
                 && !Services.DocumentAccessService.IsMigrated(db, id)
                 && (isPublished || Services.DocumentAccessService.IsReceivedByQms(db, id))
-                && Services.DocumentAccessService.IsDocumentControlFor(db, GetLoginUsername(), id);
+                && Services.DocumentAccessService.IsDocumentControl(db, GetLoginUsername());
             bool isControlledCopy = viewerType == "3"
                 && (isPublished || currentDocument.STATUS == "1")
                 && Services.DocumentAccessService.IsDistributedToUser(db, GetLoginUsername(), id);
@@ -3949,23 +3908,6 @@ namespace DMS.Controllers
                     approval = approvalDetails
                         .OrderBy(x => x.WORKFLOW_SEQ)
                         .FirstOrDefault(x => GetUser(x.APPROVER)?.POSITION_ID == boxPositionId);
-
-                    // An appointed position (Ketua P2K3 ..., Management System P4, 2026-11-20) is nobody's
-                    // structural position: its box takes the step signed by a holder of that appointment,
-                    // and prints the role name instead of the holder's own position.
-                    if (approval == null)
-                    {
-                        foreach (ApprovalDetail appointedStep in approvalDetails.OrderBy(x => x.WORKFLOW_SEQ))
-                        {
-                            string roleName = Services.AppointmentService.HeldPositionName(db, appointedStep.APPROVER, boxPositionId.Value);
-                            if (roleName == null) continue;
-                            var fill = Fill(GetUser(appointedStep.APPROVER),
-                                "1".Equals(appointedStep.STATUS) ? Services.SignatureService.KindApproval : null,
-                                appointedStep.APPROVAL_DETAIL_ID?.ToString());
-                            if (fill != null) fill.PositionName = roleName;
-                            return fill;
-                        }
-                    }
                 }
 
                 return approval == null ? null : Fill(GetUser(approval.APPROVER),

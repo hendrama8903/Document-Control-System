@@ -44,14 +44,14 @@
         });
     }
 
-    // the second header line: status and copy as badges, then date · department · system
+    // the second header line: status and copy as badges, then date · department
     var STATUS_CLASS = { "0": "wait", "1": "ok", "5": "ok", "6": "wait", "2": "bad", "3": "bad", "4": "old" };
     function showInfo(info) {
         var $m = $overlay.find(".dms-dv-meta").empty();
         if (!info) { $m.hide(); return; }
         if (info.status) $("<span class='dms-dv-chip'>").addClass("is-" + (STATUS_CLASS[info.statusCode] || "info")).text(info.status).appendTo($m);
         if (info.copy && info.copy !== info.status) $("<span class='dms-dv-chip is-copy'>").text(info.copy).appendTo($m);
-        var facts = [info.date ? "Dated " + info.date : null, info.department, info.system].filter(Boolean);
+        var facts = [info.date ? "Dated " + info.date : null, info.department].filter(Boolean);
         if (facts.length) $("<span class='dms-dv-facts'>").text(facts.join("  ·  ")).appendTo($m);
         // a name and revision the caller did not know (a menu without them in its row)
         if (info.name && !$overlay.find(".dms-dv-sub").text()) {

@@ -15,7 +15,7 @@ BEGIN TRY
 
 	-- Concurrency (2026-11-21): lock the approval header first. Every approve, reject and reassign
 	-- of this approval takes this lock (UPDLOCK + HOLDLOCK, kept until the caller's transaction
-	-- ends), so two clicks, or the approver and the alternate at the same moment, are handled one
+	-- ends), so two clicks, or an approve and a reassign at the same moment, are handled one
 	-- after the other and the second sees the result of the first. Before, both passed the
 	-- "still pending" check below and both went through (double signature and e-mail; an approve
 	-- and a reject together left the header and the steps disagreeing). The step must also be the
@@ -38,16 +38,7 @@ BEGIN TRY
 		RETURN 0;
 	END
 
-	-- Either-of-two step (Management System P4, 2026-11-20): the alternate may act instead; the two
-	-- swap first, so the step carries who actually approved (signature, print, history).
-	UPDATE [dbo].[TB_R_APPROVAL_D]
-		SET [ALT_APPROVER] = [APPROVER], [APPROVER] = @APPROVER
-	WHERE [APPROVAL_ID] = @APPROVAL_ID
-		AND [WORKFLOW_SEQ] = @WORKFLOW_SEQ
-		AND [ALT_APPROVER] = @APPROVER
-		AND [STATUS] = '0';
-
-	-- only the approver (or alternate) of this pending step may act on it (2026-11-20): before, a
+	-- only the approver of this pending step may act on it (2026-11-20): before, a
 	-- call from anyone else changed no step but still moved the approval on
 	IF NOT EXISTS (SELECT 1 FROM [dbo].[TB_R_APPROVAL_D]
 	               WHERE [APPROVAL_ID] = @APPROVAL_ID AND [WORKFLOW_SEQ] = @WORKFLOW_SEQ

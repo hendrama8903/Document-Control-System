@@ -10,15 +10,14 @@ var gCanDelete = documentMaintenanceConfig.canDelete;
 var gLoginUser = documentMaintenanceConfig.sessionUsernameJson;
 var dpMyApprovalOnly = false;
 
-// CURRENT_APPROVER = "approver[,alternate]": an either-of-two step (Management System P4, 2026-11-20)
 function isMyApproval(row) {
     return row != null && row.STATUS == 0 && gLoginUser !== ""
-        && (row.CURRENT_APPROVER || "").toLowerCase().split(',').indexOf(gLoginUser.toLowerCase()) !== -1;
+        && (row.CURRENT_APPROVER || "").toLowerCase() === gLoginUser.toLowerCase();
 }
 
-// the approval step is the login user's: the approver, or the alternate of an either-of-two step
+// the approval step is the login user's
 function dmIsStepApprover(row) {
-    return row != null && (row["APPROVER"] === gCurrentUsername || (row["ALT_APPROVER"] && row["ALT_APPROVER"] === gCurrentUsername));
+    return row != null && row["APPROVER"] === gCurrentUsername;
 }
 
 function updateMyApprovalButton(count) {
@@ -1811,12 +1810,10 @@ function renderApprovalStepper() {
         if (isCreatorSelfApproval(row, sortedDetail, approvalHeaderData)) return;
         var state = getApprovalStepState(row);
         var mine = state === "current" && dmIsStepApprover(row);
-        // a pending either-of-two step names both; once done, the one who acted
-        var stepName = row["APPROVER_NAME"] + (row["STATUS"] == "0" && row["ALT_APPROVER_NAME"] ? " / " + row["ALT_APPROVER_NAME"] : "");
 
         steps.push({
             stepLabel: "Step " + row["WORKFLOW_SEQ"] + (row["LABEL"] ? " · " + row["LABEL"] : ""),
-            name: stepName + (mine ? " (You)" : ""),
+            name: row["APPROVER_NAME"] + (mine ? " (You)" : ""),
             date: state === "done" || state === "rejected" ? row["CHANGED_DT"] : null,
             remark: row["REMARK"],
             state: state,
@@ -1892,7 +1889,7 @@ function initDownloadTemplateDropdown() {
 }
 
 // Template Center (2026-11-27): loaded fresh each time it opens (a template uploaded meanwhile
-// shows at once), every active category grouped by management system, and the categories
+// shows at once), every active category, and the categories
 // without a template shown as such instead of left out.
 function openTemplateCenter() {
     $('#tplSearchInput').val('');
@@ -1921,10 +1918,6 @@ function openTemplateCenter() {
     });
 }
 
-function tplLabel(row) {
-    return row.system && row.system !== 'QMS' ? row.system + ' · ' + row.code : row.code;
-}
-
 function renderTemplateList(data) {
     var $tbody = $('#tplTableBody');
     $tbody.empty();
@@ -1932,41 +1925,31 @@ function renderTemplateList(data) {
     var keyword = ($('#tplSearchInput').val() || '').toLowerCase();
     var filtered = (data || []).filter(function (row) {
         return !keyword
-            || tplLabel(row).toLowerCase().indexOf(keyword) !== -1
+            || (row.code || '').toLowerCase().indexOf(keyword) !== -1
             || (row.name || '').toLowerCase().indexOf(keyword) !== -1;
     });
 
     $('#tplEmptyState').toggle(filtered.length === 0);
     if (filtered.length === 0) return;
 
-    var systems = [];
-    filtered.forEach(function (r) { if (systems.indexOf(r.system) === -1) systems.push(r.system); });
-
-    systems.forEach(function (system) {
-        var rows = filtered.filter(function (r) { return r.system === system; });
-        if (systems.length > 1 || system !== 'QMS') {
-            $tbody.append($('<tr class="tpl-group"></tr>').append(
-                $('<td colspan="5"></td>').text(system + ' · ' + rows.filter(function (r) { return r.hasFile; }).length + ' of ' + rows.length)));
+    filtered.forEach(function (row) {
+        var $tr = $('<tr></tr>').toggleClass('tpl-missing', !row.hasFile);
+        $tr.append($('<td></td>').append(
+            $('<span class="tpl-doc-code"></span>')
+                .append(row.hasFile ? '<i class="fa fa-file-excel-o"></i>' : '<i class="fa fa-file-o"></i>')
+                .append($('<span></span>').text(row.code))
+        ));
+        $tr.append($('<td></td>').text(row.name));
+        if (row.hasFile) {
+            $tr.append($('<td class="tpl-format"></td>').text(row.format));
+            $tr.append($('<td class="tpl-size"></td>').text(row.sizeKb + ' KB'));
+            var $btn = $('<button type="button" class="tpl-btn-download"><i class="fa fa-download"></i> Download</button>');
+            $btn.on('click', function () { onDownloadTemplate(row.key); });
+            $tr.append($('<td></td>').append($btn));
+        } else {
+            $tr.append($('<td colspan="3" class="tpl-none"></td>').text('No template yet. Contact Document Control.'));
         }
-        rows.forEach(function (row) {
-            var $tr = $('<tr></tr>').toggleClass('tpl-missing', !row.hasFile);
-            $tr.append($('<td></td>').append(
-                $('<span class="tpl-doc-code"></span>')
-                    .append(row.hasFile ? '<i class="fa fa-file-excel-o"></i>' : '<i class="fa fa-file-o"></i>')
-                    .append($('<span></span>').text(tplLabel(row)))
-            ));
-            $tr.append($('<td></td>').text(row.name));
-            if (row.hasFile) {
-                $tr.append($('<td class="tpl-format"></td>').text(row.format));
-                $tr.append($('<td class="tpl-size"></td>').text(row.sizeKb + ' KB'));
-                var $btn = $('<button type="button" class="tpl-btn-download"><i class="fa fa-download"></i> Download</button>');
-                $btn.on('click', function () { onDownloadTemplate(row.key); });
-                $tr.append($('<td></td>').append($btn));
-            } else {
-                $tr.append($('<td colspan="3" class="tpl-none"></td>').text('No template yet. Contact Document Control.'));
-            }
-            $tbody.append($tr);
-        });
+        $tbody.append($tr);
     });
 }
 
@@ -2593,7 +2576,7 @@ function renderApprovalPreview(steps) {
 }
 
 // The text around the manual running number (P9, 2026-11-26). The server returns the counter key:
-// "HMMI/PRO/K3L" (number after a '/', 3 digits) or "HMMI/PDM/{#4}/2026" (the number where {#n} is,
+// "HMMI/PRO/PD" (number after a '/', 3 digits) or "HMMI/PDM/{#4}/2026" (the number where {#n} is,
 // n digits).
 function dmShowManualNoParts(key) {
     var $pre = $('#addEditManualNoPrefix'), $suf = $('#addEditManualNoSuffix'), $no = $('#addEditManualSeqNo');
@@ -2628,9 +2611,7 @@ function refreshManualNoPrefix() {
             documentId: documentId,
             processCode: $('#addEditProcessCode').val(),
             companyCode: $('#addEditCompanyCode').val(),
-            documentDate: $('#addEditDate').val(),
-            mgmtSystem: $('#addEditMgmtSystem').val() || "",
-            parentDocumentCode: dmUsesParent() ? ($('#addEditParentDocument').val() || "") : ""
+            documentDate: $('#addEditDate').val()
         },
         success: function (result) {
             if (requestSeq !== gManualNoPrefixRequestSeq) return;
@@ -2726,12 +2707,10 @@ function onChangeDocumentLevel() {
     dmInitCategoryCombo();
 }
 
-// Document Code (category) list: the chosen level, and the categories of the chosen management system
-// only (P3, 2026-11-20) - QMS, K3L and ENV each have their own, even with the same code
+// Document Code (category) list of the chosen level
 function dmInitCategoryCombo() {
-    var sys = ($('#addEditMgmtSystem').length && $('#addEditMgmtSystem').val()) || "QMS";
     setDataSelect2WithParam("addEditDocumentCode",
-        documentMaintenanceConfig.urls.getDocumentCodeByLevel + "?mgmtSystem=" + encodeURIComponent(sys),
+        documentMaintenanceConfig.urls.getDocumentCodeByLevel,
         "- Choose -", $('#addEditDocumentLevel').val());
 }
 
@@ -3177,13 +3156,10 @@ function validateAddForm() {
         req('#addEditManualSeqNo', 'Enter the manual number, or switch back to Automatic');
     }
 
-    // Management System of a new document (a revision keeps its own, filled in and locked)
-    if ($('#addEditDocumentType').val() == "01") req('#addEditMgmtSystem');
     req('#addEditDate');
     req('#addEditDocumentLevel');
     req('#addEditDocumentCode');
-    // the process code is asked only where the system's pattern for this level uses it (QMS Level 2),
-    // whatever the mark shows (the revision data and the system arrive in two requests, in either order)
+    // the process code is asked only where the number format of this level uses it (Level 2)
     var usesProcess = dmFormatUses($('#addEditDocumentLevel').val(), "PROCESS");
     if (markVisible('#mandatoryMarkProcessCode') && usesProcess) req('#addEditProcessCode');
     req('#addEditClassified');
@@ -3343,15 +3319,6 @@ function addEditData() {
 
         if ($('#addEditDocumentType').val() == "02" && $('#addEditRenumber').is(':checked')) {
             data.append("RENUMBER", "true");   // new number at this revision (2026-11-19)
-        }
-
-        // Management System of a new document (2026-11-19); a revision keeps its own on the server
-        if ($('#addEditDocumentType').val() == "01") {
-            data.append("MGMT_SYSTEM", $('#addEditMgmtSystem').val());
-            // its parent document, where the level is numbered from one (P2, 2026-11-20; optional)
-            if (dmUsesParent() && $('#addEditParentDocument').val()) {
-                data.append("PARENT_DOCUMENT_CODE", $('#addEditParentDocument').val());
-            }
         }
 
         if (documentNo != null && documentNo != "null" && documentNo != "") {
@@ -3644,7 +3611,6 @@ function reset() {
     $('#addEditManualNoGroup').addClass('hide');
     $('#addEditManualSeqNo').val('');
     $('#addEditManualNoPrefix').text('-');
-    if (typeof dmClearParentDocument === "function") dmClearParentDocument();
 }
 
 function setValueFromLogin() {
@@ -4244,87 +4210,20 @@ $(document).ready(function () {
     $(window).on("load", dmSizePageCard);   // fonts and dropdowns can change the height a little
 });
 
-// ---------- Management System in the form (2026-11-19) ----------
-// QMS / K3L / ...: the systems the user may create in. A system with its own number code (K3L)
-// puts that code where a QMS Level 2 number has the process code, so Process Code is not asked.
-// A revision shows the system of its document, locked: it keeps it.
-var gMgmtSystems = [];
-var gMgmtRevisionSystem = null;   // the system of the document being revised
-
-function dmMgmtSystemOf(code) {
-    if (gMgmtRevisionSystem && gMgmtRevisionSystem.Code === code) return gMgmtRevisionSystem;
-    return gMgmtSystems.filter(function (s) { return s.Code === code; })[0] || null;
-}
-
-function loadMgmtSystemOptions() {
-    $.getJSON(documentMaintenanceConfig.urls.getMgmtSystemOptions).done(function (result) {
-        gMgmtSystems = (result && result.status === true && result.items) || [];
-        fillMgmtSystemSelect(null);
-    });
-}
-
-// selected = a code to show (a revision's system); null = the default for a new document.
-// keepCode = the system the user already picked, kept when it is still in the list.
-function fillMgmtSystemSelect(selected, keepCode) {
-    var $sel = $('#addEditMgmtSystem');
-    if (!$sel.length) return;
-    var list = gMgmtSystems.slice();
-    if (selected && !list.some(function (s) { return s.Code === selected.Code; })) list.push(selected);
-    $sel.empty();
-    // empty option = the "- Choose -" placeholder, like the other fields; code only (name = tooltip)
-    $('<option>').val('').appendTo($sel);
-    list.forEach(function (s) { $('<option>').val(s.Code).text(s.Code).attr('title', s.Name).appendTo($sel); });
-    // a revision shows its own system; a user with one system gets it; otherwise the user chooses
-    var kept = keepCode && list.some(function (s) { return s.Code === keepCode; }) ? keepCode : '';
-    var value = selected ? selected.Code : (list.length === 1 ? list[0].Code : kept);
-    $sel.val(value);
-    // a revision keeps its system; a single choice needs no picking
-    $sel.prop('disabled', !!selected || list.length <= 1);
-    dmInitMgmtSystemSelect2();
-    $sel.trigger('change.select2');
-    applyMgmtSystemRules();
-}
-
-// select2 like the other fields: "- Choose -" until picked, codes only. No search box: there are only a few systems.
-function dmInitMgmtSystemSelect2() {
-    var $sel = $('#addEditMgmtSystem');
-    if ($sel.data('select2')) return;
-    // code only, in the field and in the list (the name is the tooltip)
-    var $modal = $sel.closest('.modal');
-    $sel.select2({
-        width: '100%',
-        placeholder: '- Choose -',
-        allowClear: true,   // the "x" like the other combos (not shown while a revision locks it)
-        minimumResultsForSearch: Infinity,
-        dropdownParent: $modal.length ? $modal : $(document.body)
-    });
-}
-
-// The number format of a level in the chosen system (P9, 2026-11-26): its template, e.g.
-// {COMPANY}/{CATEGORY}/{PROCESS}/{SEQ:3}. The form asks the parts the template uses ({PROCESS},
-// {PARENT}) instead of testing pattern codes. No system yet = the QMS formats.
-var DM_QMS_TEMPLATES = ["{COMPANY}/{CATEGORY}/{YEAR}/{SEQ:3}", "{COMPANY}/{CATEGORY}/{PROCESS}/{SEQ:3}",
+// ---------- Number format of the level in the form (P9, 2026-11-26) ----------
+// The template of each level, e.g. {COMPANY}/{CATEGORY}/{PROCESS}/{SEQ:3} (Document Numbering). The
+// form asks the parts the template uses. Until the server answers: the standard formats.
+var gNumberTemplates = ["{COMPANY}/{CATEGORY}/{YEAR}/{SEQ:3}", "{COMPANY}/{CATEGORY}/{PROCESS}/{SEQ:3}",
     "{DIVISION}/{CATEGORY}-{DEPARTMENT}-{SECTION}/{SEQ:3}", "{DIVISION}/{CATEGORY}-{DEPARTMENT}-{SECTION}/{SEQ:3}"];
-function dmNumberTemplate(level) {
-    var i = parseInt(level, 10) - 1;
-    if (!(i >= 0 && i < 4)) return null;
-    var sys = dmMgmtSystemOf($('#addEditMgmtSystem').val());
-    return (sys && sys.Templates && sys.Templates[i]) || DM_QMS_TEMPLATES[i];
-}
+
 // whether the format of a level holds a part, e.g. dmFormatUses(2, "PROCESS")
 function dmFormatUses(level, token) {
-    return (dmNumberTemplate(level) || "").indexOf("{" + token + "}") >= 0;
+    return (gNumberTemplates[parseInt(level, 10) - 1] || "").indexOf("{" + token + "}") >= 0;
 }
 
-// a new document (not a revision, not the Edit of a draft) whose level is numbered from a parent
-function dmUsesParent() {
-    return $('#addEditDocumentType').val() == "01" && gScreenMode !== 'EDIT'
-        && dmFormatUses($('#addEditDocumentLevel').val(), "PARENT");
-}
-
-function applyMgmtSystemRules() {
+function dmApplyNumberRules() {
     var level = String($('#addEditDocumentLevel').val());
-    // Process Code is asked where the level's format holds {PROCESS} (QMS Level 2 by default, P9: any level)
+    // Process Code is asked where the level's format holds {PROCESS} (Level 2 by default, P9: any level)
     if ($('#addEditDocumentType').val() == "01" && gScreenMode !== 'EDIT' && /^[1-4]$/.test(level)) {
         if (dmFormatUses(level, "PROCESS")) {
             $('#mandatoryMarkProcessCode').show();
@@ -4336,87 +4235,15 @@ function applyMgmtSystemRules() {
     } else if (level == "2" && !dmFormatUses(level, "PROCESS")) {
         $('#mandatoryMarkProcessCode').hide();
     }
-    // a form numbered from its parent shows the parent where Process Code would be (never used at that level)
-    var usesParent = dmUsesParent();
-    $('#adfProcessCodeGroup').toggle(!usesParent);
-    $('#adfParentDocumentGroup').toggle(usesParent);
-    if (!usesParent) dmClearParentDocument();
     refreshManualNoPrefix();
 }
 
-function dmClearParentDocument() {
-    var $p = $('#addEditParentDocument');
-    if ($p.find('option').length) $p.find('option').remove().end().trigger('change.select2');
-}
-
-// Parent Document lookup: Level 2-3 documents of the chosen system, by number or name (optional)
-function dmInitParentDocumentLookup() {
-    var $p = $('#addEditParentDocument');
-    if (!$p.length || $p.data('select2')) return;
-    var $modal = $p.closest('.modal');
-    $p.select2({
-        ajax: {
-            url: documentMaintenanceConfig.urls.getParentDocuments,
-            dataType: 'json',
-            delay: 300,
-            data: function (params) { return { mgmtSystem: $('#addEditMgmtSystem').val() || "", q: params.term || "" }; },
-            processResults: function (data) { return { results: (data && data.items) || [] }; }
-        },
-        allowClear: true,
-        placeholder: "- No parent -",
-        width: '100%',
-        dropdownParent: $modal.length ? $modal : $(document.body),
-        language: {
-            noResults: function () { return "No Level 2-3 document in this system"; },
-            searching: function () { return "Searching..."; }
-        },
-        templateResult: function (item) {
-            if (item.loading || !item.id) return item.text;
-            var $row = $('<div class="parent-lookup-item"></div>');
-            var $code = $('<div class="parent-lookup-code"></div>').text(item.text).appendTo($row);
-            if (item.pending) $('<span class="parent-lookup-pending"></span>').text('awaiting approval').appendTo($code);
-            $('<div class="parent-lookup-name"></div>').text('Level ' + item.level + (item.name ? '  ·  ' + item.name : '')).appendTo($row);
-            return $row;
-        },
-        templateSelection: function (item) { return item.text; }
-    }).on('change', refreshManualNoPrefix);
-}
-
 $(document).ready(function () {
-    if (!$('#addEditMgmtSystem').length) return;
-    loadMgmtSystemOptions();
-    dmInitParentDocumentLookup();
-    $('#addEditMgmtSystem').on('change', function () {
-        dmClearParentDocument();   // a parent belongs to one system
-        // a category belongs to one system too (P3): a new document picks it again from this system's list
-        if ($('#addEditDocumentType').val() == "01" && gScreenMode !== 'EDIT') {
-            $('#addEditDocumentCode').find('option').remove().end().val(null).trigger('change');   // dependants (approval preview, related division) follow
-            dmInitCategoryCombo();
-        }
-        // back to a QMS-type system: Level 2 asks the process code again
-        if (String($('#addEditDocumentLevel').val()) == "2" && $('#addEditDocumentType').val() == "01") {
-            $('#addEditProcessCode').prop('disabled', false);
-            $('#mandatoryMarkProcessCode').show();
-        }
-        applyMgmtSystemRules();
+    if (!$('#addEditDocumentLevel').length) return;
+    $.getJSON(documentMaintenanceConfig.urls.getNumberTemplates).done(function (result) {
+        if (result && result.status === true && result.templates) gNumberTemplates = result.templates;
+        dmApplyNumberRules();
     });
-    // the level / type handlers set Process Code first; the system rule goes after them
-    $('#addEditDocumentLevel').on('change', function () { setTimeout(applyMgmtSystemRules, 0); });
-    $('#addEditDocumentType').on('change', function () {
-        // Picking "New" after the system keeps the system (it was reset to "- Choose -", Hendra
-        // 2026-11-25). A system shown for a revision is the revised document's, not a choice: not kept.
-        var keep = ($(this).val() == "01" && !gMgmtRevisionSystem) ? $('#addEditMgmtSystem').val() : '';
-        gMgmtRevisionSystem = null;
-        fillMgmtSystemSelect(null, keep);
-        if ($(this).val() == "02") $('#addEditMgmtSystem').prop('disabled', true);
-    });
-    // a revision: show the system of the chosen document
-    $('#addEditDocumentNo2').on('change', function () {
-        var code = $(this).val();
-        if (!code || $('#addEditDocumentType').val() != "02") return;
-        $.getJSON(documentMaintenanceConfig.urls.getDocumentMgmtSystem, { documentCode: code }).done(function (result) {
-            gMgmtRevisionSystem = result && result.system ? result.system : null;
-            fillMgmtSystemSelect(gMgmtRevisionSystem || { Code: 'QMS', Name: 'Quality Management System', NumberCode: null });
-        });
-    });
+    // the level / type handlers set Process Code first; this rule goes after them
+    $('#addEditDocumentLevel, #addEditDocumentType').on('change', function () { setTimeout(dmApplyNumberRules, 0); });
 });

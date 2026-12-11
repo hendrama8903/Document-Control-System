@@ -64,10 +64,9 @@ BEGIN TRY
 		RETURN 0;
 	END
 
-	-- APPOINTMENT (2026-11-20): held through TB_M_APPOINTMENT, not User Position
-	IF ISNULL(@APPROVER_SCOPE, '') NOT IN ('SECTION', 'DEPARTMENT', 'DIVISION', 'COMPANY', 'APPOINTMENT')
+	IF ISNULL(@APPROVER_SCOPE, '') NOT IN ('SECTION', 'DEPARTMENT', 'DIVISION', 'COMPANY')
 	BEGIN
-		SET @RETURN_MSG = 'ERROR: Approver Scope should be Section, Department, Division, Company or Appointment';
+		SET @RETURN_MSG = 'ERROR: Approver Scope should be Section, Department, Division or Company';
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
 		RETURN 0;
 	END

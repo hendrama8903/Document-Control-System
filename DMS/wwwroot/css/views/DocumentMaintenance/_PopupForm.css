@@ -845,13 +845,6 @@
 .adf-err-summary { display: inline-block; margin-right: 14px; font-size: 13px; font-weight: 600; color: #B42318; vertical-align: middle; }
 .adf-err-summary .fa { margin-right: 4px; }
 
-/* Parent Document of a Level 4 form (Management System P2, 2026-11-20) */
-.adf-label-note { margin-left: 4px; font-size: 11px; font-weight: 500; color: #98A2B3; }
-.parent-lookup-item .parent-lookup-code { font-weight: 600; color: #101828; }
-.parent-lookup-item .parent-lookup-name { font-size: 11.5px; color: #667085; }
-.parent-lookup-item .parent-lookup-pending { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: #FFFAEB; color: #B54708; font-size: 10.5px; font-weight: 600; }
-.select2-results__option--highlighted .parent-lookup-name,
-.select2-results__option--highlighted .parent-lookup-code { color: rgba(255, 255, 255, 0.9); }
 
 /* File check: a cell too narrow for its value (2026-11-27) - one card per field */
 #modalAddEdit .adf-filecheck .fc-card { display: block; padding: 10px 12px; margin-bottom: 6px; border-radius: 8px; background: #FFFAEB; border: 1px solid #FEDF89; color: #93370D; }
@@ -913,8 +906,7 @@
 @media (min-width: 992px) {
     #adfSectionDocType > .row { margin-left: -8px; margin-right: -8px; }
     #adfSectionDocType > .row > .form-group { padding-left: 8px; padding-right: 8px; }
-    #adfSectionDocType > .row > .form-group:nth-child(1) { width: 18%; }   /* System */
-    #adfSectionDocType > .row > .form-group:nth-child(2) { width: 24%; }   /* Document Type */
-    #adfSectionDocType > .row > .form-group:nth-child(3) { width: 24%; }   /* Date */
-    #adfSectionDocType > .row > .form-group:nth-child(4) { width: 34%; }   /* Document No */
+    #adfSectionDocType > .row > .form-group:nth-child(1) { width: 28%; }   /* Document Type */
+    #adfSectionDocType > .row > .form-group:nth-child(2) { width: 28%; }   /* Date */
+    #adfSectionDocType > .row > .form-group:nth-child(3) { width: 44%; }   /* Document No */
 }

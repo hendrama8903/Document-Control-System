@@ -14,24 +14,6 @@ function computeGridHeight() {
 }
 
 // ---------- KPI cards (Total / Effective / Need Review / Pending Acknowledgement) ----------
-// every row of the last load; the numbers follow the Management System filter (2026-11-19)
-var gDcdAllRows = [];
-function dcdRowsForSystem() {
-    var system = $("#dcdSystemFilter").val();
-    return system ? gDcdAllRows.filter(function (r) { return (r.MGMT_SYSTEM || "QMS") === system; }) : gDcdAllRows;
-}
-function dcdRefreshStatsForSystem() {
-    var system = $("#dcdSystemFilter").val();
-    $("#dcdStatsSystem").text(system ? "· " + system : "");
-    updateHeaderStats(dcdRowsForSystem());
-}
-// the counts from other menus (registrations, print requests) follow the system too
-function dcdSystemChanged() {
-    dcdRefreshStatsForSystem();
-    dcdLoadActionItems();
-    dcdApplyGridFilter();
-}
-
 function updateHeaderStats(rows) {
     rows = rows || [];
     var total = rows.length;
@@ -111,7 +93,6 @@ function dcdLoadActionItems() {
     $.ajax({
         type: "GET",
         url: documentControlDashboardConfig.urls.getActionItems,
-        data: { mgmtSystem: $("#dcdSystemFilter").val() || "" },
         cache: false,
         success: function (result) {
             if (!result.status) return;
@@ -187,8 +168,7 @@ $(document).ready(function () {
     $("#btn_clearActionFilter").on("click", function () {
         gActionFilter = null;
         dcdRenderActionChips();
-        $("#dcdSystemFilter").val("");
-        dcdSystemChanged();
+        dcdApplyGridFilter();
     });
 });
 
@@ -205,10 +185,6 @@ function dcdApplyGridFilter() {
 
     var action = gActionFilter ? dcdActionDef(gActionFilter) : null;
     if (action && action.predicate) { parts.push([action.predicate, "=", true]); }
-
-    // Management System filter (2026-11-19)
-    var system = $("#dcdSystemFilter").val();
-    if (system) { parts.push(["MGMT_SYSTEM", "=", system]); }
 
     // [a, "and", b, "and", c]
     var expr = null;
@@ -540,8 +516,7 @@ $(document).ready(function () {
                 }
             }).done(function (result) {
                 var rows = result.data == "" ? [] : result.data;
-                gDcdAllRows = rows;
-                dcdRefreshStatsForSystem();
+                updateHeaderStats(rows);
                 dcdLoadActionItems(); // Refresh also brings the counts from the other menus up to date
                 d.resolve(rows);
             }).fail(function () {
@@ -756,8 +731,6 @@ $(document).ready(function () {
                     }
                 }
             },
-            // Management System (QMS / K3L / ..., 2026-11-19)
-            { dataField: "MGMT_SYSTEM", caption: "System", width: 80, alignment: "center" },
             {
                 // owning division (snapshot on the document), next to Department (Hendra 2026-11-18)
                 dataField: "DIVISION",
@@ -1198,18 +1171,3 @@ function downloadAttachment() {
         showErrorMesgGrowl("This data does not have an attachment");
     }
 }
-
-// ---------- Management System filter (2026-11-19) ----------
-// Options: every system in the master; a Document Control that holds exactly one system
-// (SHE -> K3L) starts on it. "All Systems" shows the whole register.
-$(document).ready(function () {
-    var $sel = $("#dcdSystemFilter");
-    if (!$sel.length) return;
-    (documentControlDashboardConfig.mgmtSystems || []).forEach(function (s) {
-        $("<option>").val(s.Code).text(s.Code).attr("title", s.Name || "").appendTo($sel);
-    });
-    if (documentControlDashboardConfig.defaultMgmtSystem) $sel.val(documentControlDashboardConfig.defaultMgmtSystem);
-    $sel.on("change", dcdSystemChanged);
-    var grid = $("#datagrid").data("dxDataGrid");
-    if (grid && $sel.val()) dcdApplyGridFilter();
-});

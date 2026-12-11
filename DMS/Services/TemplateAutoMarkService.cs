@@ -92,10 +92,9 @@ namespace DMS.Services
         {
             if (documentId == null) return null;
             var row = OrgChangeService.Query(db,
-                "SELECT DOCUMENT_CODE, ISNULL(NULLIF(MGMT_SYSTEM, ''), 'QMS') AS MGMT_SYSTEM FROM TB_M_DOCUMENT WHERE DOCUMENT_ID = @id",
+                "SELECT DOCUMENT_CODE FROM TB_M_DOCUMENT WHERE DOCUMENT_ID = @id",
                 ("@id", documentId.Value)).FirstOrDefault();
-            if (row == null) return null;
-            string key = MgmtSystemService.TemplateKey(row["MGMT_SYSTEM"].ToString(), row["DOCUMENT_CODE"]?.ToString());
+            if (row?["DOCUMENT_CODE"] is not string key) return null;
             string folder = Path.Combine(webRootPath, "document", "Template");
             foreach (string ext in new[] { ".xlsx", ".xls" })
             {

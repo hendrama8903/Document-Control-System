@@ -4,8 +4,8 @@ namespace DMS.Services
 {
     /// <summary>
     /// Document Numbering > Counters (P8, 2026-11-25). A counter is TB_M_SEQUENCE: the last number used
-    /// per document prefix (HMMI/ACU/K3L), created by sp_GetNextSeqNo the first time a prefix is used.
-    /// The list adds what the bare table lacks - the system, level and category of the prefix, its
+    /// per document prefix (ITD/SOP-INF-00), created by sp_GetNextSeqNo the first time a prefix is used.
+    /// The list adds what the bare table lacks - the level and category of the prefix, its
     /// documents, the highest number they carry and the next number. A counter may be raised (Edit) or
     /// lowered (Reset), each with a reason, logged in TB_M_SEQUENCE_LOG
     /// (SQL/DocumentNumbering_P8_CounterLog_Migration.sql). Reset never goes below the highest number
@@ -19,7 +19,6 @@ namespace DMS.Services
             public string Code { get; set; }
             public int LastNo { get; set; }
             public string NextNumber { get; set; }
-            public string System { get; set; }
             public int? Level { get; set; }
             public string Category { get; set; }
             public int Documents { get; set; }
@@ -36,11 +35,11 @@ namespace DMS.Services
         // prefix + '/' + digits - or holds a marker {#n} where the digits go ("HMMI/PDM/{#4}/2026").
         // K.L / K.R = the text before / after the digits; LEFT/RIGHT instead of LIKE: a key may hold '_' or '['.
         private const string PrefixDocs = @"
-                SELECT X.DOCUMENT_CODE, X.MGMT_SYSTEM, X.LEVEL_CODE, X.DOCUMENT_ID, X.CREATED_DT,
+                SELECT X.DOCUMENT_CODE, X.LEVEL_CODE, X.DOCUMENT_ID, X.CREATED_DT,
                        TRY_CAST(SUBSTRING(X.DOCUMENT_CODE, LEN(K.L) + 1, LEN(X.DOCUMENT_CODE) - LEN(K.L) - LEN(K.R)) AS INT) AS SEQ
-                FROM (SELECT DOCUMENT_CODE, MGMT_SYSTEM, LEVEL_CODE, DOCUMENT_ID, CREATED_DT FROM dbo.TB_R_DOCUMENT WHERE ISNULL(DELETE_FLAG, 0) = 0
+                FROM (SELECT DOCUMENT_CODE, LEVEL_CODE, DOCUMENT_ID, CREATED_DT FROM dbo.TB_R_DOCUMENT WHERE ISNULL(DELETE_FLAG, 0) = 0
                       UNION ALL
-                      SELECT DOCUMENT_CODE, MGMT_SYSTEM, LEVEL_CODE, DOCUMENT_ID, CREATED_DT FROM dbo.TB_R_DOCUMENT_HISTORY) X
+                      SELECT DOCUMENT_CODE, LEVEL_CODE, DOCUMENT_ID, CREATED_DT FROM dbo.TB_R_DOCUMENT_HISTORY) X
                 CROSS APPLY (SELECT
                     CASE WHEN CHARINDEX('{#', Q.SEQ_CODE) > 0 THEN LEFT(Q.SEQ_CODE, CHARINDEX('{#', Q.SEQ_CODE) - 1) ELSE Q.SEQ_CODE + '/' END AS L,
                     CASE WHEN CHARINDEX('{#', Q.SEQ_CODE) > 0 THEN SUBSTRING(Q.SEQ_CODE, CHARINDEX('}', Q.SEQ_CODE, CHARINDEX('{#', Q.SEQ_CODE)) + 1, 100) ELSE '' END AS R) K
@@ -62,12 +61,12 @@ namespace DMS.Services
                 SELECT Q.SEQ_TYPE, Q.SEQ_CODE, ISNULL(Q.SEQ_NO, 0) AS SEQ_NO, ISNULL(Q.CHANGED_BY, Q.CREATED_BY) AS CHANGED_BY,
                        ISNULL(Q.CHANGED_DT, Q.CREATED_DT) AS CHANGED_DT,
                        A.DOCUMENTS, ISNULL(A.HIGHEST, 0) AS HIGHEST, A.LAST_USED,
-                       L.MGMT_SYSTEM, L.LEVEL_CODE, C.DOCUMENT_CODE AS CATEGORY,
+                       L.LEVEL_CODE, C.DOCUMENT_CODE AS CATEGORY,
                        (SELECT COUNT(*) FROM dbo.TB_M_SEQUENCE_LOG G WHERE G.SEQ_TYPE = Q.SEQ_TYPE AND G.SEQ_CODE = Q.SEQ_CODE) AS CHANGES
                 FROM dbo.TB_M_SEQUENCE Q
                 OUTER APPLY (SELECT COUNT(DISTINCT P.DOCUMENT_CODE) AS DOCUMENTS, MAX(P.SEQ) AS HIGHEST, MAX(P.CREATED_DT) AS LAST_USED
                              FROM (" + PrefixDocs + @") P) A
-                OUTER APPLY (SELECT TOP 1 P.MGMT_SYSTEM, P.LEVEL_CODE, P.DOCUMENT_ID FROM (" + PrefixDocs + @") P ORDER BY P.CREATED_DT DESC) L
+                OUTER APPLY (SELECT TOP 1 P.LEVEL_CODE, P.DOCUMENT_ID FROM (" + PrefixDocs + @") P ORDER BY P.CREATED_DT DESC) L
                 LEFT JOIN dbo.TB_M_DOCUMENT C ON C.DOCUMENT_ID = L.DOCUMENT_ID
                 ORDER BY ISNULL(Q.CHANGED_DT, Q.CREATED_DT) DESC, Q.SEQ_CODE")
             .Select(r =>
@@ -80,8 +79,7 @@ namespace DMS.Services
                     Code = code,
                     LastNo = last,
                     NextNumber = Compose(code, last + 1),
-                    // a prefix not used by a document yet shows no system
-                    System = r["MGMT_SYSTEM"] is string s ? s : (r["LEVEL_CODE"] is int ? "QMS" : null),
+                    // a prefix not used by a document yet shows no level
                     Level = r["LEVEL_CODE"] is int l ? l : (int?)null,
                     Category = r["CATEGORY"] as string,
                     Documents = r["DOCUMENTS"] is int d ? d : 0,

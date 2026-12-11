@@ -13,21 +13,11 @@ CREATE OR ALTER PROCEDURE [dbo].[sp_generate_doc_no]
 	@pDate AS DATE,
 	@pManualSeq AS INT = NULL,
 	@pDocNo AS VARCHAR (25) OUTPUT,
-	@pReturnMsg AS VARCHAR(500) OUTPUT,
-	-- Management System (2026-11-19): its NUMBER_CODE (e.g. K3L) replaces the year (Level 1) and
-	-- the process code (Level 2), e.g. HMMI/PRO/K3L/006. NULL = the QMS pattern. Last, by name.
-	@pSystemCode AS VARCHAR(10) = NULL,
-	-- Management System P2 (2026-11-20): the system code (QMS / K3L ...) - its pattern per level
-	-- (TB_M_MGMT_SYSTEM.NUMBER_PATTERN_Ln, dbo.fn_DocumentNumber_Prefix) builds the prefix and
-	-- @pSystemCode is then not used. @pParentCode: the parent document of a PARENT-pattern level
-	-- (HMMI/FR/K3L/PRO-001/001). Both last, by name; without @pMgmtSystem the pattern before P2.
-	@pMgmtSystem AS VARCHAR(10) = NULL,
-	@pParentCode AS VARCHAR(50) = NULL
+	@pReturnMsg AS VARCHAR(500) OUTPUT
 
 AS
 BEGIN
 	DECLARE @vDocNo VARCHAR(100);
-	DECLARE @vYear NUMERIC;
 	DECLARE @vSeq1 int ;
 	DECLARE @vSeqType VARCHAR(50);
 
@@ -35,38 +25,14 @@ BEGIN
 	set @vSeq1 = 0;
 	SET @pReturnMsg = NULL;
 
-	IF NULLIF(@pMgmtSystem, '') IS NOT NULL
+	-- the format of this level (TB_M_NUMBER_LEVEL, dbo.fn_NumberLevel_Format) builds the number
+	SET @vDocNo = dbo.fn_DocumentNumber_Prefix(@pDocLevel, @pCompanyCode, @pDocCode, @pProcessCode,
+		@pDivCode, @pDeptCode, @pSectionCode, @pDate);
+	IF @vDocNo IS NULL
 	BEGIN
-		SET @vDocNo = dbo.fn_DocumentNumber_Prefix(@pDocLevel, @pMgmtSystem, @pCompanyCode, @pDocCode, @pProcessCode,
-			@pDivCode, @pDeptCode, @pSectionCode, @pDate, @pParentCode);
-		IF @vDocNo IS NULL
-		BEGIN
-			SET @pReturnMsg = 'ERROR: The document number could not be made: a part its pattern needs is missing (category, process, department, section or parent document).';
-			RETURN;
-		END
+		SET @pReturnMsg = 'ERROR: The document number could not be made: a part its format needs is missing (category, process, department or section).';
+		RETURN;
 	END
-	ELSE
-	-- Bangun prefix (belum termasuk 3 digit nomor urut) - persis pola lama, per level
-	IF @pDocLevel = 1
-	   BEGIN
-	   SET @vYear = YEAR(@pDate);
-		 SET @vDocNo = @pCompanyCode + '/' + @pDocCode + '/' + ISNULL(NULLIF(@pSystemCode, ''), CAST (@vYear as VARCHAR)) ;
-		 END;
-		ELSE
-		IF @pDocLevel = 2
-		   BEGIN
-				 SET @vDocNo = @pCompanyCode + '/' + @pDocCode + '/' + ISNULL(NULLIF(@pSystemCode, ''), @pProcessCode)
-			 END;
-			 ELSE
-		IF @pDocLevel = 4
-		   BEGIN
-			    SET @vDocNo = @pDivCode + '/'+  @pDocCode + '-' + @pDeptCode + '-' + @pSectionCode
-			 END;
-			 ELSE
-			 IF @pDocLevel = 3
-		   BEGIN
-			    SET @vDocNo = @pDivCode + '/'+  @pDocCode + '-' + @pDeptCode + '-' + @pSectionCode
-			 END;
 
 	-- Number formats (P9, 2026-11-26): @vDocNo is now the counter KEY of the format - the text before
 	-- "/001" for the former shape, or the number with its sequence marker ("HMMI/PDM/{#4}/2026") for

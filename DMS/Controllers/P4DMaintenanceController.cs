@@ -348,9 +348,7 @@ namespace DMS.Controllers
             try
             {
                 DocumentMaintenance result = documentMaintenanceRepo.Search(data, null, db, 1, 1).FirstOrDefault();
-                // the management system, for the document summary in Register Document (2026-11-26)
-                string system = result == null ? null : MgmtSystemService.CategorySystem(db, result.DOCUMENT_ID);
-                return Json(new { status = true, data = result, system });
+                return Json(new { status = true, data = result });
             }
             catch (Exception ex)
             {
@@ -361,7 +359,7 @@ namespace DMS.Controllers
         [HttpPost]
         public async Task<JsonResult> AddEditAsync(string screenMode, DocumentControlMaintenance data)
         {
-            JsonResult denied = screenMode == "ADD" ? DenyP4D("P4D-ADD", false) : DenyP4DFor("P4D-EDIT", data.DOCUMENT_CTRL_ID);
+            JsonResult denied = screenMode == "ADD" ? DenyP4D("P4D-ADD", false) : DenyP4D("P4D-EDIT");
             if (denied != null)
             {
                 return denied;
@@ -437,8 +435,7 @@ namespace DMS.Controllers
 
             if (documentControlMaintenance != null)
             {
-                // Management System (2026-11-19): the Document Control of the document's system (QA for QMS, SHE for K3L)
-                List<User> recipients = Services.NotificationRecipientService.ForDocumentControl(db, documentControlMaintenance.DOCUMENT_TRANSACTION_ID);
+                List<User> recipients = Services.NotificationRecipientService.ForDocumentControl(db);
                 if (recipients.Count > 0)
                 {
                     string dateString = documentControlMaintenance.DOCUMENT_DATE?.ToString("dd MMM yyyy", CultureInfo.InvariantCulture) ?? "-";
@@ -815,24 +812,6 @@ namespace DMS.Controllers
             return Json(new { status = false, message = "You are not authorized to perform this action." });
         }
 
-        // Management System (2026-11-19): the Document Control actions are also limited to the
-        // Document Control of the document's system (QA for QMS, SHE for K3L). The list already
-        // shows only those; this closes a request sent directly. The document is found from
-        // the registration, the distribution row or the transaction - whichever is given.
-        JsonResult DenyP4DFor(string functionId, int? documentCtrlId = null, int? distributionId = null, int? documentTransactionId = null)
-        {
-            JsonResult denied = DenyP4D(functionId);
-            if (denied != null) return denied;
-            object found = Services.OrgChangeService.Scalar(db, @"SELECT COALESCE(@T,
-                    (SELECT TOP 1 DOCUMENT_TRANSACTION_ID FROM dbo.TB_R_CTRL_DOCUMENT WHERE DOCUMENT_CTRL_ID = @C),
-                    (SELECT TOP 1 DOCUMENT_TRANSACTION_ID FROM dbo.TB_R_DOCUMENT_DISTRIBUTION WHERE DISTRIBUTION_ID = @D))",
-                ("@T", (object)documentTransactionId ?? DBNull.Value), ("@C", (object)documentCtrlId ?? DBNull.Value), ("@D", (object)distributionId ?? DBNull.Value));
-            int? transactionId = found == null || found is DBNull ? null : Convert.ToInt32(found);
-            if (transactionId != null && !Services.DocumentAccessService.IsDocumentControlFor(db, GetLoginUsername(), transactionId))
-                return Json(new { status = false, message = "This document belongs to another management system; its own Document Control processes it." });
-            return null;
-        }
-
         [HttpPost]
         public JsonResult Delete(DocumentControlMaintenance data, string path)
         {
@@ -873,7 +852,7 @@ namespace DMS.Controllers
         [HttpPost]
         public JsonResult ApproveReject(DocumentControlMaintenance data)
         {
-            JsonResult denied = DenyP4DFor("Y".Equals(data.IS_APPROVED) ? "P4D-RECEIVE" : "P4D-REJECT", data.DOCUMENT_CTRL_ID);
+            JsonResult denied = DenyP4D("Y".Equals(data.IS_APPROVED) ? "P4D-RECEIVE" : "P4D-REJECT");
             if (denied != null)
             {
                 return denied;
@@ -913,7 +892,7 @@ namespace DMS.Controllers
         [HttpPost]
         public JsonResult UnReceive(DocumentControlMaintenance data)
         {
-            JsonResult denied = DenyP4DFor("P4D-UNRECEIVE", data.DOCUMENT_CTRL_ID);
+            JsonResult denied = DenyP4D("P4D-UNRECEIVE");
             if (denied != null)
             {
                 return denied;
@@ -998,7 +977,7 @@ namespace DMS.Controllers
         [HttpGet]
         public JsonResult StampLayoutInfo(int documentCtrlId)
         {
-            JsonResult denied = DenyP4DFor(StampFunctionId, documentCtrlId);
+            JsonResult denied = DenyP4D(StampFunctionId);
             if (denied != null) return denied;
 
             try
@@ -1058,7 +1037,7 @@ namespace DMS.Controllers
         [HttpPost]
         public JsonResult Accept(DocumentControlMaintenance data, bool? customStamp, string stampPositions)
         {
-            JsonResult denied = DenyP4DFor("P4D-RECEIVE", data.DOCUMENT_CTRL_ID);
+            JsonResult denied = DenyP4D("P4D-RECEIVE");
             if (denied != null)
             {
                 return denied;
@@ -1096,7 +1075,7 @@ namespace DMS.Controllers
         [HttpPost]
         public JsonResult ChangeStampLayout(int documentCtrlId, bool customStamp, string stampPositions, string reason)
         {
-            JsonResult denied = DenyP4DFor(StampFunctionId, documentCtrlId);
+            JsonResult denied = DenyP4D(StampFunctionId);
             if (denied != null) return denied;
 
             reason = (reason ?? "").Trim();
@@ -1653,7 +1632,7 @@ namespace DMS.Controllers
         [HttpPost]
         public JsonResult SendDistribution(DocumentDistribution data, string path)
         {
-            JsonResult denied = DenyP4DFor("P4D-SEND", null, data.DISTRIBUTION_ID, data.DOCUMENT_TRANSACTION_ID);
+            JsonResult denied = DenyP4D("P4D-SEND");
             if (denied != null)
             {
                 return denied;
@@ -1690,7 +1669,7 @@ namespace DMS.Controllers
         [HttpPost]
         public JsonResult SendDistributionAll(DocumentDistribution data, string path)
         {
-            JsonResult denied = DenyP4DFor("P4D-SEND", null, data.DISTRIBUTION_ID, data.DOCUMENT_TRANSACTION_ID);
+            JsonResult denied = DenyP4D("P4D-SEND");
             if (denied != null)
             {
                 return denied;

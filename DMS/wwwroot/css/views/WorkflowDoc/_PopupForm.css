@@ -150,24 +150,10 @@ border-bottom: 1px solid #E3E8EE !important;
        padding: 10px 20px; border-top: 1px solid #EEF1F5;
    }
 
-/* either-of-two step (Management System P4, 2026-11-20) */
-.wfd-alt-or { display: inline-block; margin: 0 4px; padding: 0 7px; border-radius: 999px; background: #F4F3FF; color: #5925DC; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
-
-/* System of a workflow (2026-11-20): grid badge and the guideline bar in the form */
-.wf-sys { display: inline-block; min-width: 42px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .02em; background: #F2F4F7; color: #344054; }
-.wf-sys-qms { background: #EFF8FF; color: #175CD3; }
-.wf-sys-k3l { background: #FEF3F2; color: #B42318; }
-.wf-sys-env { background: #ECFDF3; color: #027A48; }
-.wfd-guide { display: flex; align-items: center; gap: 10px; margin-top: 4px; padding: 8px 12px; border-radius: 10px; background: #F4F8FF; border: 1px solid #C7D9F7; color: #344054; font-size: 12.5px; }
-.wfd-guide .fa-book { color: #2450D8; }
-.wfd-guide span { flex: 1 1 auto; min-width: 0; }
-.wfd-guide .wfd-btn { flex: none; padding: 4px 12px; font-size: 12px; }
-
 /* Workflow form tidy-up (2026-11-21) */
 #modalAddEdit .wfd-card { padding: 12px 14px 2px; }
 #modalAddEdit .wfd-card .row { margin-left: -6px; margin-right: -6px; }
 #modalAddEdit .wfd-card .row > [class*="col-"] { padding-left: 6px; padding-right: 6px; }
-#modalAddEdit .wfd-guide { margin: 0 0 10px; }
 #modalAddEdit .wfd-section-title { margin: 14px 0 6px; }
 #modalAddEdit .wfd-detail-actions { padding-bottom: 12px; }
 #modalAddEdit .wfd-table-card { padding: 0; }

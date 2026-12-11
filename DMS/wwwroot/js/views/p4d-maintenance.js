@@ -822,7 +822,7 @@ $("#addEditDocumentNo").change(function () {
                 $("#addEditRevision").val(data.REVISION);
                 $("#addEditDivision").val(data.DIVISION + " - " + data.DIVISION_NAME);
                 $("#addEditDepartment").val(data.DEPARTMENT_CODE + " - " + data.DEPARTMENT_NAME);
-                rgShowDocument(data, result.system);
+                rgShowDocument(data);
             } else {
                 rgShowDocument(null);
                 showErrorMesgGrowl(result.message || "The document could not be loaded.");
@@ -876,7 +876,7 @@ function rgInitDocumentPicker() {
 }
 
 // The read-only summary of the chosen document; null = the empty hint.
-function rgShowDocument(data, system) {
+function rgShowDocument(data) {
     if (!data) {
         $("#rgCard").hide();
         $("#rgEmpty").show();
@@ -893,7 +893,6 @@ function rgShowDocument(data, system) {
         ["Division", data.DIVISION ? data.DIVISION + (data.DIVISION_NAME ? " - " + data.DIVISION_NAME : "") : null, true],
         ["Department", data.DEPARTMENT_CODE ? data.DEPARTMENT_CODE + (data.DEPARTMENT_NAME ? " - " + data.DEPARTMENT_NAME : "") : null, true],
         ["Category", category || null],
-        ["System", system || null],
         ["Document date", data.DOCUMENT_DATE ? moment(data.DOCUMENT_DATE).format("DD MMM YYYY") : null],
         ["Classification", data.CLASSIFIED_VAL || null]
     ].filter(function (f) { return f[1]; });

@@ -715,10 +715,7 @@ var gOrgReady = false;
 function ufInitOrg() {
     if (gOrgReady) return;
     gOrgReady = true;
-    ufSelect2('ufPosition', userConfig.urls.getPositionNameAndPositionID, '', {
-        // appointed roles (Appointment master) are not given here
-        filter: function (x) { return (x.scope || '').toUpperCase() !== 'APPOINTMENT'; }
-    });
+    ufSelect2('ufPosition', userConfig.urls.getPositionNameAndPositionID, '');
     ufSelect2('ufDivision', userConfig.urls.systemValues, 'DIVISION');
     ufSelect2('ufDivisionMulti', userConfig.urls.systemValues, 'DIVISION', { multiple: true, placeholder: 'Choose one or more divisions' });
     ufSelect2('ufDepartment', userConfig.urls.departmentMasterGetDepartmentIdAndNameByDivision, function () { return $('#ufDivision').val() || ''; });

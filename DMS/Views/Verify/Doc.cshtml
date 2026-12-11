@@ -100,10 +100,6 @@
                     <dt>Current Revision</dt><dd>Rev. @Model.CurrentRevision</dd>
                 }
                 <dt>Department</dt><dd>@(Model.Department ?? "-")</dd>
-                @if (!string.IsNullOrEmpty(Model.System))
-                {
-                    <dt>System</dt><dd>@Model.System</dd>
-                }
                 @if (Model.DocumentDate != null)
                 {
                     <dt>Document Date</dt><dd>@Model.DocumentDate.Value.ToString("dd MMM yyyy")</dd>

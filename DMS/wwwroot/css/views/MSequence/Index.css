@@ -13,10 +13,6 @@
 .np-num { display: inline-block; font-family: Consolas, monospace; font-size: 12px; background: #F2F4F7; border-radius: 6px; padding: 1px 7px; color: #344054; white-space: nowrap; }
 .np-kind { font-size: 11px; color: #98A2B3; margin-top: 2px; }
 .np-name { font-size: 11.5px; color: #667085; margin-top: 2px; }
-.np-sys { display: inline-block; min-width: 42px; text-align: center; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #F2F4F7; color: #344054; }
-.np-sys-qms { background: #EFF8FF; color: #175CD3; }
-.np-sys-k3l { background: #FEF3F2; color: #B42318; }
-.np-sys-env { background: #ECFDF3; color: #027A48; }
 .np-archived { font-size: 10.5px; color: #98A2B3; }
 .np-actions { white-space: nowrap; text-align: right; }
 .np-modal { border: none; border-radius: 14px; overflow: hidden; }
@@ -52,7 +48,7 @@
 .np-status-scheduled { background: #FFFAEB; color: #B54708; }
 .np-status-cancelled { background: #F2F4F7; color: #667085; text-decoration: line-through; }
 .np-map-dialog { width: min(1100px, calc(100vw - 32px)); }
-.np-map-filter { display: grid; grid-template-columns: 140px 160px 160px auto; gap: 10px; align-items: end; margin-bottom: 10px; }
+.np-map-filter { display: grid; grid-template-columns: 160px 160px auto; gap: 10px; align-items: end; margin-bottom: 10px; }
 .np-map-filter .form-control { height: 32px; padding: 4px 8px; font-size: 13px; }
 .np-map-btns { display: flex; gap: 6px; }
 .np-map-wrap { max-height: 52vh; overflow: auto; border: 1px solid #EAECF0; border-radius: 10px; }
@@ -78,7 +74,8 @@
 
 /* ---- Number Format grid ---- */
 .np-row-inactive td { background: #FCFCFD; color: #98A2B3; }
-.np-inactive-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; color: #475467; margin: 0; cursor: pointer; }
+.np-format-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#npSched { margin: 0 0 10px; }
 .np-sched-badge { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 999px; background: #FFFAEB; border: 1px solid #FEDF89; color: #B54708; font-size: 11px; font-weight: 600; cursor: help; }
 #npGrid .np-kind { white-space: normal; }
 
@@ -88,9 +85,8 @@
 .np-part { border-radius: 3px; padding: 0 1px; cursor: help; }
 .np-part-co { color: #175CD3; }
 .np-part-cat { color: #6941C6; font-weight: 700; }
-.np-part-sys { color: #B42318; font-weight: 700; }
 .np-part-yr { color: #027A48; }
-.np-part-proc, .np-part-div, .np-part-dept, .np-part-sec, .np-part-par { color: #B54708; border-bottom: 1px dashed #F79009; }
+.np-part-proc, .np-part-div, .np-part-dept, .np-part-sec { color: #B54708; border-bottom: 1px dashed #F79009; }
 .np-part-seq { color: #344054; }
 .np-row .np-example { justify-self: start; }
 .np-status-reset { background: #FEF3F2; color: #B42318; }

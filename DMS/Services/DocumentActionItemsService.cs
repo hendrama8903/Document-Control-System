@@ -18,15 +18,13 @@ namespace DMS.Services
             public int PRINT_REQUEST_WAITING { get; set; }
         }
 
-        public static ActionItems Get(DBContext db, string mgmtSystem = null)
+        public static ActionItems Get(DBContext db)
         {
             using var connection = new SqlConnection(db.Database.GetConnectionString());
             connection.Open();
             using SqlCommand command = connection.CreateCommand();
             command.CommandText = "[dbo].[sp_DocumentControlDashboard_ActionItems]";
             command.CommandType = CommandType.StoredProcedure;
-            // Management System filter of the dashboard (2026-11-19)
-            command.Parameters.Add(new SqlParameter("@MGMT_SYSTEM", string.IsNullOrWhiteSpace(mgmtSystem) ? DBNull.Value : mgmtSystem.Trim()));
             using SqlDataReader r = command.ExecuteReader();
             if (!r.Read()) return new ActionItems();
             return new ActionItems

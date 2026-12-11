@@ -100,7 +100,6 @@ namespace DMS.Controllers
             public bool Found { get; set; }
             public string Title { get; set; }
             public string Department { get; set; }
-            public string System { get; set; }
             public string StatusCode { get; set; }
             public string StatusName { get; set; }
             public DateTime? DocumentDate { get; set; }
@@ -142,12 +141,12 @@ namespace DMS.Controllers
             // the scanned revision (live first, else the last history row); without rev, the latest live one
             var row = OrgChangeService.Query(db, @"
                 SELECT TOP 1 * FROM (
-                    SELECT DOCUMENT_TRANSACTION_ID, REVISION, DOCUMENT_TRANSACTION_NAME, DEPARTMENT_NAME, MGMT_SYSTEM,
+                    SELECT DOCUMENT_TRANSACTION_ID, REVISION, DOCUMENT_TRANSACTION_NAME, DEPARTMENT_NAME,
                            STATUS, DOCUMENT_DATE, 1 AS IS_LIVE, 0 AS ORD
                     FROM dbo.TB_R_DOCUMENT
                     WHERE DOCUMENT_CODE = @NO AND (@REV IS NULL OR REVISION = @REV) AND ISNULL(DELETE_FLAG, 0) = 0
                     UNION ALL
-                    SELECT DOCUMENT_TRANSACTION_ID, REVISION, DOCUMENT_TRANSACTION_NAME, DEPARTMENT_NAME, MGMT_SYSTEM,
+                    SELECT DOCUMENT_TRANSACTION_ID, REVISION, DOCUMENT_TRANSACTION_NAME, DEPARTMENT_NAME,
                            STATUS, DOCUMENT_DATE, 0, DOCUMENT_HISTORY_ID
                     FROM dbo.TB_R_DOCUMENT_HISTORY
                     WHERE DOCUMENT_CODE = @NO AND (@REV IS NULL OR REVISION = @REV)
@@ -168,7 +167,6 @@ namespace DMS.Controllers
                 info.Revision ??= row["REVISION"] == null ? null : Convert.ToInt32(row["REVISION"]);
                 info.Title = row["DOCUMENT_TRANSACTION_NAME"] as string;
                 info.Department = row["DEPARTMENT_NAME"] as string;
-                info.System = row["MGMT_SYSTEM"] as string;
                 info.StatusCode = Convert.ToString(row["STATUS"]);
                 info.DocumentDate = row["DOCUMENT_DATE"] as DateTime?;
                 info.IsLive = Convert.ToInt32(row["IS_LIVE"]) == 1;

@@ -318,19 +318,6 @@ namespace DMS.Controllers
                 return denied;
             }
 
-            // Management System (2026-11-19): a Document Control approves only requests for documents
-            // of its own systems - the same rule as the list (sp_CopyRequest_Search)
-            string login = GetLoginUsername();
-            if (Services.DocumentAccessService.IsDocumentControl(db, login)
-                && Convert.ToInt32(Services.OrgChangeService.Scalar(db, @"SELECT COUNT(*) FROM dbo.TB_R_COPY_REQUEST_D CD
-                        WHERE CD.REQUEST_ID = @R AND dbo.fn_User_IsDocumentControlFor(@U, COALESCE(
-                            (SELECT TOP 1 X.MGMT_SYSTEM FROM dbo.TB_R_DOCUMENT X WHERE X.DOCUMENT_TRANSACTION_ID = CD.DOCUMENT_TRANSACTION_ID),
-                            (SELECT TOP 1 Y.MGMT_SYSTEM FROM dbo.TB_R_DOCUMENT_HISTORY Y WHERE Y.DOCUMENT_TRANSACTION_ID = CD.DOCUMENT_TRANSACTION_ID))) = 1",
-                    ("@R", requestId), ("@U", login))) == 0)
-            {
-                return Json(new { status = false, message = "This request is for documents of another management system; its own Document Control processes it." });
-            }
-
             try
             {
                 bool isApproved = mode == "approve";

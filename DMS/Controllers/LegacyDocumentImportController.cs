@@ -104,7 +104,7 @@ namespace DMS.Controllers
             IWorkbook workbook = new XSSFWorkbook();
             {
                 templateSheet = workbook.CreateSheet("Template");
-                string[] headers = { "File Name", "Document Code", "Document Name", "Category Code", "Division Code", "Department Code", "Classification Code", "Revision", "Document Date (DD-MM-YYYY)", "Document Creator", "Revision Reason (optional)", "Distribution (optional)", "Management System (optional)" };
+                string[] headers = { "File Name", "Document Code", "Document Name", "Category Code", "Division Code", "Department Code", "Classification Code", "Revision", "Document Date (DD-MM-YYYY)", "Document Creator", "Revision Reason (optional)", "Distribution (optional)" };
                 IRow headerRow = templateSheet.CreateRow(0);
                 for (int i = 0; i < headers.Length; i++)
                 {
@@ -122,23 +122,17 @@ namespace DMS.Controllers
                 IRow noteLine2 = referenceSheet.CreateRow(refRow++);
                 noteLine2.CreateCell(0).SetCellValue("File Name is required only on the row with the highest Revision for that Document Code (it becomes the active document). Older revision rows may leave File Name blank.");
                 IRow noteLine3 = referenceSheet.CreateRow(refRow++);
-                IRow noteLine4 = referenceSheet.CreateRow(refRow++);
-                noteLine4.CreateCell(0).SetCellValue("Management System (optional): QMS, K3L, ENV or SMK3. Empty = read from the number (HMMI/PRO/K3L/006 -> K3L, /ENV/ -> ENV, /SMK3/ -> SMK3), otherwise QMS. The Category Code is one of that system (SMK3: the QMS ones).");
                 noteLine3.CreateCell(0).SetCellValue("Distribution (optional, latest revision row only): departments that already hold the document and the date they received it, e.g. \"APP:12-04-2017; INF:12-04-2017\". The document is then registered in P4D as sent and acknowledged on that date.");
                 refRow += 1;
 
                 IRow catTitle = referenceSheet.CreateRow(refRow++);
                 catTitle.CreateCell(0).SetCellValue("Category Code");
                 catTitle.CreateCell(1).SetCellValue("Category Name");
-                catTitle.CreateCell(2).SetCellValue("Management System");
-                // a code may repeat across systems (P3, 2026-11-20): the system says which one
-                var refCategorySystems = Services.MgmtSystemService.CategorySystems(db);
                 foreach (DocumentMaster category in categories)
                 {
                     IRow row = referenceSheet.CreateRow(refRow++);
                     row.CreateCell(0).SetCellValue(category.DOCUMENT_CODE);
                     row.CreateCell(1).SetCellValue(category.DOCUMENT_NAME);
-                    row.CreateCell(2).SetCellValue(category.DOCUMENT_ID != null && refCategorySystems.TryGetValue(category.DOCUMENT_ID.Value, out var rs) ? rs : "QMS");
                 }
 
                 refRow += 2;
@@ -235,7 +229,6 @@ namespace DMS.Controllers
                     Classifications = mSystemRepo.Search(new MSystem { SYSTEM_TYPE = "CLASSIFIED" }, db, null, null),
                     CompanyCodes = mSystemRepo.Search(new MSystem { SYSTEM_TYPE = "COMPANY_CODE" }, db, null, null),
                     ProcessCodes = mSystemRepo.Search(new MSystem { SYSTEM_TYPE = "PROCESS_CODE" }, db, null, null),
-                    MgmtSystems = Services.MgmtSystemService.AllSystems(db).Select(s => s.Code).ToList(),
                     ExistingRevisions = existingDocs
                         .Where(x => !string.IsNullOrEmpty(x.DOCUMENT_CODE))
                         .GroupBy(x => x.DOCUMENT_CODE.ToUpperInvariant())
@@ -397,18 +390,12 @@ namespace DMS.Controllers
                     IList<DivisionMaster> divisions = divisionMasterRepo.Search(new DivisionMaster(), db, null, null);
                     IList<DepartmentMaster> departments = departmentMasterRepo.Search(new DepartmentMaster(), db, null, null);
                     IList<MSystem> classifications = mSystemRepo.Search(new MSystem { SYSTEM_TYPE = "CLASSIFIED" }, db, null, null);
-                    var mgmtSystems = Services.MgmtSystemService.AllSystems(db);
-                    // the system of each category (P3, 2026-11-20): a Category Code is looked up in the row's system
-                    var categorySystems = Services.MgmtSystemService.CategorySystems(db);
-                    foreach (DocumentMaster category in categories)
-                        category.MGMT_SYSTEM = category.DOCUMENT_ID != null && categorySystems.TryGetValue(category.DOCUMENT_ID.Value, out var cs) ? cs : "QMS";
 
                     foreach (LegacyDocumentImportRow row in rows)
                     {
-                        ResolveMgmtSystem(row, mgmtSystems);   // first: the category depends on it
                         ValidateRow(row, zipEntries, categories, divisions, departments, classifications);
                     }
-                    ValidateAgainstRegistered(rows);   // needs the resolved system/category/department
+                    ValidateAgainstRegistered(rows);   // needs the resolved category/department
 
                     string DistributionText(LegacyDocumentImportRow r) =>
                         string.Join(", ", r.ResolvedDistribution.Select(d => departments.FirstOrDefault(p => p.DEPARTMENT_ID == d.DepartmentId)?.DEPARTMENT_CODE + " " + d.Date.ToString("dd-MM-yyyy")));
@@ -429,7 +416,6 @@ namespace DMS.Controllers
                                 isHistoryOnlyAppend = x.IsHistoryOnlyAppend,
                                 revision = x.Revision,
                                 distribution = DistributionText(x),
-                                mgmtSystem = x.ResolvedMgmtSystem,
                                 errors = x.Errors
                             }),
                             validCount = rows.Count(x => x.Valid),
@@ -517,8 +503,7 @@ namespace DMS.Controllers
                                         DOCUMENT_DATE = row.DocumentDate,
                                         FILE_PATH = folderPath + savedFileName,
                                         DOCUMENT_CREATOR = string.IsNullOrEmpty(row.DocumentCreator) ? username : row.DocumentCreator,
-                                        REASON = ReasonOf(row, "Digitalisasi dokumen lama"),
-                                        MGMT_SYSTEM = row.ResolvedMgmtSystem
+                                        REASON = ReasonOf(row, "Digitalisasi dokumen lama")
                                     };
 
                                     string distribution = row.ResolvedDistribution.Count == 0 ? null
@@ -590,8 +575,7 @@ namespace DMS.Controllers
                                         DOCUMENT_DATE = row.DocumentDate,
                                         FILE_PATH = historyFilePath,
                                         DOCUMENT_CREATOR = string.IsNullOrEmpty(row.DocumentCreator) ? username : row.DocumentCreator,
-                                        REASON = ReasonOf(row, "Digitalisasi dokumen lama (histori)"),
-                                        MGMT_SYSTEM = row.ResolvedMgmtSystem
+                                        REASON = ReasonOf(row, "Digitalisasi dokumen lama (histori)")
                                     };
 
                                     DBResult historyResult = documentMaintenanceRepo.ImportLegacyHistoryInsert(historyData, username, db);
@@ -626,7 +610,6 @@ namespace DMS.Controllers
                             documentName = x.Row.DocumentName,
                             revision = x.Row.Revision,
                             distribution = DistributionText(x.Row),
-                            mgmtSystem = x.Row.ResolvedMgmtSystem,
                             status = x.Status,
                             message = x.Message
                         }),
@@ -751,7 +734,7 @@ namespace DMS.Controllers
         }
 
         // 2026-11-30: a row that adds older history to a document already in DMS must belong to
-        // that document - same Management System, Category and Department - so a mistyped number
+        // that document - same Category and Department - so a mistyped number
         // cannot slip revisions into another document's history. It also may not repeat a revision
         // that document's history already holds (uploading the same history file twice).
         private void ValidateAgainstRegistered(List<LegacyDocumentImportRow> rows)
@@ -760,7 +743,7 @@ namespace DMS.Controllers
             if (appendRows.Count == 0) return;
 
             var registered = OrgChangeService.Query(db, @"
-                SELECT D.DOCUMENT_CODE, ISNULL(D.MGMT_SYSTEM, 'QMS') AS MGMT_SYSTEM, D.DOCUMENT_ID, D.DEPARTMENT,
+                SELECT D.DOCUMENT_CODE, D.DOCUMENT_ID, D.DEPARTMENT,
                        M.DOCUMENT_CODE AS CATEGORY_CODE, DEP.DEPARTMENT_CODE
                 FROM dbo.TB_R_DOCUMENT D
                 LEFT JOIN dbo.TB_M_DOCUMENT M ON M.DOCUMENT_ID = D.DOCUMENT_ID
@@ -779,10 +762,6 @@ namespace DMS.Controllers
                 string code = row.DocumentCode.Trim().ToUpper();
                 if (registered.TryGetValue(code, out var doc))
                 {
-                    string docSystem = (string)doc["MGMT_SYSTEM"];
-                    if (!string.IsNullOrEmpty(row.ResolvedMgmtSystem) && !string.Equals(docSystem, row.ResolvedMgmtSystem, StringComparison.OrdinalIgnoreCase))
-                        row.AddError("Management System " + row.ResolvedMgmtSystem + " does not match the registered document '" + row.DocumentCode + "' (" + docSystem + "). Check the Document Code.");
-
                     if (row.ResolvedDocumentId != null && doc["DOCUMENT_ID"] != null && Convert.ToInt32(doc["DOCUMENT_ID"]) != row.ResolvedDocumentId)
                         row.AddError("Category Code '" + row.CategoryCode + "' does not match the registered document '" + row.DocumentCode + "' (" + doc["CATEGORY_CODE"] + "). Check the Document Code.");
 
@@ -827,15 +806,10 @@ namespace DMS.Controllers
             }
             else
             {
-                // P3 (2026-11-20): the category of the row's own system; an archived system without
-                // categories of its own (SMK3) takes the QMS one, as every import did before P3
-                string rowSystem = string.IsNullOrEmpty(row.ResolvedMgmtSystem) ? "QMS" : row.ResolvedMgmtSystem;
-                var sameCode = categories.Where(x => string.Equals(x.DOCUMENT_CODE, row.CategoryCode, StringComparison.OrdinalIgnoreCase)).ToList();
-                DocumentMaster category = sameCode.FirstOrDefault(x => x.MGMT_SYSTEM == rowSystem)
-                    ?? (categories.Any(x => x.MGMT_SYSTEM == rowSystem) ? null : sameCode.FirstOrDefault(x => (x.MGMT_SYSTEM ?? "QMS") == "QMS"));
+                DocumentMaster category = categories.FirstOrDefault(x => string.Equals(x.DOCUMENT_CODE, row.CategoryCode, StringComparison.OrdinalIgnoreCase));
                 if (category == null)
                 {
-                    row.AddError("Category Code '" + row.CategoryCode + "' does not match any Document Category of " + rowSystem + ".");
+                    row.AddError("Category Code '" + row.CategoryCode + "' does not match any Document Category.");
                 }
                 else
                 {
@@ -902,24 +876,6 @@ namespace DMS.Controllers
             }
 
             ValidateDistribution(row, departments);
-        }
-
-        // Column M (2026-11-19): the Management System of the row. Empty = the system whose number
-        // code is a part of the number (HMMI/PRO/K3L/006 -> K3L, /ENV/ -> EMS), otherwise QMS.
-        // Archived systems are fine here: an import brings old documents.
-        private static void ResolveMgmtSystem(LegacyDocumentImportRow row, List<Services.MgmtSystemService.Option> systems)
-        {
-            if (!string.IsNullOrWhiteSpace(row.MgmtSystem))
-            {
-                var chosen = systems.FirstOrDefault(s => string.Equals(s.Code, row.MgmtSystem.Trim(), StringComparison.OrdinalIgnoreCase));
-                if (chosen == null) row.AddError("Management System '" + row.MgmtSystem + "' does not match any system (" + string.Join(", ", systems.Select(s => s.Code)) + ").");
-                else row.ResolvedMgmtSystem = chosen.Code;
-                return;
-            }
-            string[] parts = (row.DocumentCode ?? "").ToUpperInvariant().Split('/');
-            var fromNumber = systems.FirstOrDefault(s => !string.IsNullOrEmpty(s.NumberCode)
-                && parts.Take(Math.Max(parts.Length - 1, 0)).Skip(1).Contains(s.NumberCode.ToUpperInvariant()));
-            row.ResolvedMgmtSystem = fromNumber?.Code ?? "QMS";
         }
 
         // Column L "APP:12-04-2017; INF:12-04-2017" -> departments + received date (2026-11-12).
@@ -1003,8 +959,7 @@ namespace DMS.Controllers
                         DocumentDate = GetCellDate(excelRow, 8),
                         DocumentCreator = GetCellString(excelRow, 9),
                         RevisionReason = GetCellString(excelRow, 10),
-                        Distribution = GetCellString(excelRow, 11),
-                        MgmtSystem = GetCellString(excelRow, 12)
+                        Distribution = GetCellString(excelRow, 11)
                     };
 
                     rows.Add(row);

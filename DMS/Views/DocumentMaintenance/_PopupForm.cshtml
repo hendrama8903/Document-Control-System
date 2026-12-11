@@ -70,14 +70,8 @@ else
                         <div class="adf-section-title"><span class="adf-section-num"></span> Basic Information</div>
 
                         <div class="row">
-                            @* Management System (2026-11-19): QMS / K3L / ... - the ones the user may create in;
-                               a revision shows (and keeps) the system of its document *@
-                            @* one row (2026-11-19): System | Document Type | Date | Document No *@
-                            <div class="col-md-3 form-group">
-                                <label class="control-label" title="Management System">System <span class="text-red">*</span></label>
-                                <select class="form-control" id="addEditMgmtSystem"></select>
-                            </div>
-                            <div class="col-md-3 form-group">
+                            @* one row (2026-11-19): Document Type | Date | Document No *@
+                            <div class="col-md-4 form-group">
                                 <label class="control-label">Document Type <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditDocumentType" onchange="onChangeDocumentType()" required></select>
                                 <input class="form-control" id="addEditDocumentId" type="hidden" />
@@ -86,7 +80,7 @@ else
                                 <label class="control-label">Date <span class="text-red">*</span></label>
                                 <input class="form-control" id="addEditDate" type="date" required />
                             </div>
-                            <div class="col-md-4 form-group">
+                            <div class="col-md-5 form-group">
                                 <div class="adf-docno-head" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:nowrap; gap:6px;">
                                     <label class="control-label" style="margin-bottom:0;">Document No <span class="text-red">*</span></label>
                                     <div id="addEditNumberingModeGroup">
@@ -138,15 +132,9 @@ else
                                 <label class="control-label">Document Code <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditDocumentCode" required></select>
                             </div>
-                            <div class="col-md-5 form-group" id="adfProcessCodeGroup">
+                            <div class="col-md-5 form-group">
                                 <label class="control-label">Process Code <span id="mandatoryMarkProcessCode" class="text-red">*</span></label>
                                 <select class="form-control" id="addEditProcessCode" required></select>
-                            </div>
-                            @* Management System P2 (2026-11-20): takes the Process Code place where the system
-                               numbers this level from a parent (K3L Level 4: HMMI/FR/K3L/PRO-001/001) *@
-                            <div class="col-md-5 form-group" id="adfParentDocumentGroup" style="display:none;">
-                                <label class="control-label" for="addEditParentDocument" title="The procedure or work instruction this form belongs to. Empty = numbered without a parent.">Parent Document <span class="adf-label-note">optional</span></label>
-                                <select class="form-control" id="addEditParentDocument"></select>
                             </div>
                         </div>
 

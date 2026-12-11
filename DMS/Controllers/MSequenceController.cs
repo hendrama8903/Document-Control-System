@@ -8,10 +8,10 @@ namespace DMS.Controllers
 {
     /// <summary>
     /// Master Data > Document Numbering. Redesigned 2026-11-25 (P8) into three tabs:
-    ///  * Number Format - the pattern of each level per management system (one card per system of
-    ///    Management System; changed with a reason and an effective date, P5/P7);
+    ///  * Number Format - the number format of each document level (changed with a reason and an
+    ///    effective date, P5/P7; Services/NumberLevelService);
     ///  * Counters - the last number used per prefix (TB_M_SEQUENCE, made by sp_GetNextSeqNo), with the
-    ///    system / level / category of the prefix; Edit raises, Reset lowers, each with a reason
+    ///    level / category of the prefix; Edit raises, Reset lowers, each with a reason
     ///    (Services/NumberCounterService, TB_M_SEQUENCE_LOG);
     ///  * Number Mapping - old -> new numbers of renumbered documents, with an Excel download.
     /// </summary>
@@ -45,8 +45,8 @@ namespace DMS.Controllers
             return View();
         }
 
-        // ---- Number pattern per management system (P5, 2026-11-21) ----
-        // Moved here from Management System: a controlled numbering setting. Function MSEQUENCE-PATTERN
+        // ---- Number format per level (P5, 2026-11-21) ----
+        // A controlled numbering setting. Function MSEQUENCE-PATTERN
         // (DMS-ADMIN; grant it to another role in Role settings) may change it; everyone with the menu sees it.
         public const string FunctionPattern = "MSEQUENCE-PATTERN";
 
@@ -59,63 +59,63 @@ namespace DMS.Controllers
             : null;
 
         [HttpGet]
-        public JsonResult Patterns()
+        public JsonResult LevelFormats()
         {
             JsonResult denied = DenyWithoutNumberingMenu();
             if (denied != null) return denied;
-            return Json(new { status = true, data = Services.MgmtSystemService.PatternRows(db), company = Services.MgmtSystemService.CompanyCode(db) });
+            return Json(new { status = true, data = Services.NumberLevelService.Get(db), company = Services.NumberLevelService.CompanyCode(db) });
         }
 
         [HttpGet]
-        public JsonResult PatternLog(string code)
+        public JsonResult LevelFormatLog()
         {
             JsonResult denied = DenyWithoutNumberingMenu();
             if (denied != null) return denied;
-            return Json(new { status = true, data = Services.MgmtSystemService.PatternLog(db, code) });
+            return Json(new { status = true, data = Services.NumberLevelService.Log(db) });
         }
 
         [HttpPost]
-        public JsonResult SavePattern(string code, List<string> patterns, string reason, DateTime? effectiveDate)
+        public JsonResult SaveLevelFormats(List<string> formats, string reason, DateTime? effectiveDate)
         {
             JsonResult denied = DenyWithoutNumberingMenu();
             if (denied != null) return denied;
-            if (!HasPatternFunction()) return Json(new { status = false, message = "You are not authorized to change number patterns." });
-            string error = Services.MgmtSystemService.SavePatterns(db, (code ?? "").Trim(), patterns, reason, GetLoginUsername(), effectiveDate);
+            if (!HasPatternFunction()) return Json(new { status = false, message = "You are not authorized to change number formats." });
+            string error = Services.NumberLevelService.Save(db, formats, reason, GetLoginUsername(), effectiveDate);
             bool later = effectiveDate != null && effectiveDate.Value.Date > DateTime.Today;
             return error != null ? Json(new { status = false, message = error })
                 : Json(new { status = true, message = later
-                    ? "Number pattern of " + code + " scheduled: new documents follow it from " + effectiveDate.Value.ToString("dd MMM yyyy") + "; until then the current pattern stays."
-                    : "Number pattern of " + code + " saved. New documents follow it; numbers already given stay." });
+                    ? "Number format scheduled: new documents follow it from " + effectiveDate.Value.ToString("dd MMM yyyy") + "; until then the current format stays."
+                    : "Number format saved. New documents follow it; numbers already given stay." });
         }
 
-        /// <summary>Withdraws a pattern change still waiting for its effective date (P7, 2026-11-25).</summary>
+        /// <summary>Withdraws a format change still waiting for its effective date (P7, 2026-11-25).</summary>
         [HttpPost]
-        public JsonResult CancelPattern(string code, int logId)
+        public JsonResult CancelLevelFormats(int logId)
         {
             JsonResult denied = DenyWithoutNumberingMenu();
             if (denied != null) return denied;
-            if (!HasPatternFunction()) return Json(new { status = false, message = "You are not authorized to change number patterns." });
-            string error = Services.MgmtSystemService.CancelScheduledPattern(db, (code ?? "").Trim(), logId, GetLoginUsername());
-            return error == null ? Json(new { status = true, message = "The scheduled change of " + code + " was cancelled; the current pattern stays." })
+            if (!HasPatternFunction()) return Json(new { status = false, message = "You are not authorized to change number formats." });
+            string error = Services.NumberLevelService.CancelScheduled(db, logId, GetLoginUsername());
+            return error == null ? Json(new { status = true, message = "The scheduled change was cancelled; the current format stays." })
                 : Json(new { status = false, message = error });
         }
 
         // ---- Number mapping report (P7, 2026-11-25): old number -> new number of renumbered documents ----
 
         [HttpGet]
-        public JsonResult NumberMapping(string system, DateTime? from, DateTime? to)
+        public JsonResult NumberMapping(DateTime? from, DateTime? to)
         {
             JsonResult denied = DenyWithoutNumberingMenu();
             if (denied != null) return denied;
-            return Json(new { status = true, data = Services.MgmtSystemService.NumberMapping(db, system, from, to) });
+            return Json(new { status = true, data = Services.NumberLevelService.NumberMapping(db, from, to) });
         }
 
         [HttpGet]
-        public IActionResult NumberMappingExcel(string system, DateTime? from, DateTime? to)
+        public IActionResult NumberMappingExcel(DateTime? from, DateTime? to)
         {
             if (GetLoginUsername() == null) return Redirect("/Auth/Login");
             if (!HasMenuAccess("/MSequence/Index")) return StatusCode(403);
-            var rows = Services.MgmtSystemService.NumberMapping(db, system, from, to);
+            var rows = Services.NumberLevelService.NumberMapping(db, from, to);
 
             IWorkbook workbook = new XSSFWorkbook();
             ISheet sheet = workbook.CreateSheet("Number Mapping");
@@ -130,12 +130,11 @@ namespace DMS.Controllers
 
             sheet.CreateRow(0).CreateCell(0).SetCellValue("Document Number Mapping (Old -> New)");
             sheet.GetRow(0).GetCell(0).CellStyle = titleStyle;
-            string filter = "System: " + (string.IsNullOrWhiteSpace(system) ? "All" : system.Trim())
-                + "   Period: " + (from?.ToString("dd MMM yyyy") ?? "start") + " - " + (to?.ToString("dd MMM yyyy") ?? "today")
+            string filter = "Period: " + (from?.ToString("dd MMM yyyy") ?? "start") + " - " + (to?.ToString("dd MMM yyyy") ?? "today")
                 + "   Printed: " + DateTime.Now.ToString("dd MMM yyyy HH:mm") + " by " + GetLoginUsername();
             sheet.CreateRow(1).CreateCell(0).SetCellValue(filter);
 
-            string[] headers = { "No", "Old Number", "New Number", "Current Number", "Document Name", "System", "Category", "Level",
+            string[] headers = { "No", "Old Number", "New Number", "Current Number", "Document Name", "Category", "Level",
                                  "Department", "Revision (New No.)", "Changed On", "Changed By", "Status of the Revision" };
             IRow headerRow = sheet.CreateRow(3);
             for (int c = 0; c < headers.Length; c++) { var h = headerRow.CreateCell(c); h.SetCellValue(headers[c]); h.CellStyle = head; }
@@ -144,7 +143,7 @@ namespace DMS.Controllers
             foreach (var m in rows)
             {
                 IRow row = sheet.CreateRow(r++);
-                object[] values = { no++, m.OldCode, m.NewCode, m.CurrentCode == m.NewCode ? "" : m.CurrentCode, m.Title, m.System, m.Category,
+                object[] values = { no++, m.OldCode, m.NewCode, m.CurrentCode == m.NewCode ? "" : m.CurrentCode, m.Title, m.Category,
                                     m.Level?.ToString(), m.Department, m.Revision?.ToString("00"), m.ChangedDt?.ToString("dd MMM yyyy"), m.ChangedBy, m.Status };
                 for (int c = 0; c < values.Length; c++)
                 {
@@ -157,7 +156,7 @@ namespace DMS.Controllers
             r = Math.Max(r, 5) + 1;
             sheet.CreateRow(r).CreateCell(0).SetCellValue("Until the revision with the new number is approved, the old number stays in force. Current Number: the number in use today when the document was renumbered again later.");
 
-            int[] widths = { 5, 26, 26, 26, 44, 9, 11, 7, 28, 11, 14, 24, 22 };
+            int[] widths = { 5, 26, 26, 26, 44, 11, 7, 28, 11, 14, 24, 22 };
             for (int c = 0; c < widths.Length; c++) sheet.SetColumnWidth(c, widths[c] * 256);
             sheet.CreateFreezePane(0, 4);
 
@@ -199,7 +198,7 @@ namespace DMS.Controllers
             if (!HasPatternFunction()) return Json(new { status = false, message = "You are not authorized to change number formats." });
             string error = Services.NumberFormatService.Save(db, m, GetLoginUsername());
             return error != null ? Json(new { status = false, message = error })
-                : Json(new { status = true, message = "Number format " + (m.Code ?? "").Trim().ToUpperInvariant() + " saved." + (m.IsNew ? " Choose it for a system in Number Format." : "") });
+                : Json(new { status = true, message = "Number format " + (m.Code ?? "").Trim().ToUpperInvariant() + " saved." + (m.IsNew ? " Choose it for a level in Number Format." : "") });
         }
 
         [HttpPost]
@@ -278,14 +277,14 @@ namespace DMS.Controllers
             cell.BorderBottom = cell.BorderTop = cell.BorderLeft = cell.BorderRight = BorderStyle.Thin;
 
             sheet.CreateRow(0).CreateCell(0).SetCellValue("Document Numbering - Counters   Printed: " + DateTime.Now.ToString("dd MMM yyyy HH:mm") + " by " + GetLoginUsername());
-            string[] headers = { "No", "Prefix", "System", "Level", "Category", "Last Number", "Next Number", "Documents", "Highest Used", "Last Used", "Changed By", "Changed Date", "Manual Changes" };
+            string[] headers = { "No", "Prefix", "Level", "Category", "Last Number", "Next Number", "Documents", "Highest Used", "Last Used", "Changed By", "Changed Date", "Manual Changes" };
             IRow h = sheet.CreateRow(2);
             for (int c = 0; c < headers.Length; c++) { var x = h.CreateCell(c); x.SetCellValue(headers[c]); x.CellStyle = head; }
             int r = 3, no = 1;
             foreach (var m in rows)
             {
                 IRow row = sheet.CreateRow(r++);
-                object[] values = { no++, m.Code, m.System, m.Level?.ToString(), m.Category, m.LastNo, m.NextNumber, m.Documents, m.HighestUsed,
+                object[] values = { no++, m.Code, m.Level?.ToString(), m.Category, m.LastNo, m.NextNumber, m.Documents, m.HighestUsed,
                                     m.LastUsed?.ToString("dd MMM yyyy"), m.ChangedBy, m.ChangedDt?.ToString("dd MMM yyyy HH:mm"), m.Changes };
                 for (int c = 0; c < values.Length; c++)
                 {
@@ -294,7 +293,7 @@ namespace DMS.Controllers
                     x.CellStyle = cell;
                 }
             }
-            int[] widths = { 5, 28, 9, 7, 11, 12, 32, 11, 13, 14, 18, 18, 15 };
+            int[] widths = { 5, 28, 7, 11, 12, 32, 11, 13, 14, 18, 18, 15 };
             for (int c = 0; c < widths.Length; c++) sheet.SetColumnWidth(c, widths[c] * 256);
             sheet.CreateFreezePane(0, 3);
 

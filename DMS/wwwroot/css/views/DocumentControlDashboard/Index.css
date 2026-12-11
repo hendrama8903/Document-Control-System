@@ -203,9 +203,6 @@
 .dp-layout-row.folders-hidden .dcd-folder-panel,
 .dp-layout-row.folders-hidden #btn_toggleFolders { display: none !important; }
 
-/* Management System filter (2026-11-19) */
-.dcd-system-select { height: 32px; border: 1px solid #D0D5DD; border-radius: 6px; padding: 0 8px; font-size: 13px; color: #344054; background: #fff; vertical-align: middle; }
-.dcd-stats-system { font-weight: 600; color: #2450D8; margin-left: 4px; }
 
 /* ===== Download PDF dialog (2026-11-26) ===== */
 .xp-overlay { position: fixed; inset: 0; z-index: 2050; background: rgba(16,24,40,.5); display: flex; align-items: center; justify-content: center; padding: 16px; opacity: 0; transition: opacity .15s; font-family: 'Inter', sans-serif; }

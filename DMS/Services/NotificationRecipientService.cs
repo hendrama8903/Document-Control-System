@@ -22,13 +22,13 @@ namespace DMS.Services
                 .Where(x => x != null)
                 .ToList());
 
-        /// <summary>The approver of a step, and the alternate of an either-of-two step.</summary>
+        /// <summary>The approver of a step.</summary>
         public static List<User> ForApprovalStep(DBContext db, ApprovalDetail step) =>
-            ForUsernames(db, step.APPROVER, step.ALT_APPROVER);
+            ForUsernames(db, step.APPROVER);
 
-        /// <summary>Document Control of the document's management system.</summary>
-        public static List<User> ForDocumentControl(DBContext db, int? documentTransactionId) =>
-            ForUsernames(db, DocumentAccessService.DocumentControlUsernamesFor(db, documentTransactionId).ToArray());
+        /// <summary>The Document Control users.</summary>
+        public static List<User> ForDocumentControl(DBContext db) =>
+            ForUsernames(db, DocumentAccessService.DocumentControlUsernames(db).ToArray());
 
         /// <summary>Users placed on the division itself, not in one of its departments.</summary>
         public static List<User> ForDistributionDivision(DBContext db, string division) =>

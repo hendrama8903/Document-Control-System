@@ -31,8 +31,6 @@ BEGIN
 			W.DOCUMENT_ID,
 			W.IS_ACTIVE,
 			M.DOCUMENT_CODE,
-			-- the system of the workflow (2026-11-20): its category's; a level default serves QMS only
-			ISNULL(M.MGMT_SYSTEM, 'QMS') AS MGMT_SYSTEM,
 			CAST(ISNULL(STUFF((
 				SELECT ', ' + P.POSITION_NAME
 				FROM dbo.TB_M_POSITION P
@@ -47,10 +45,9 @@ BEGIN
 				ORDER BY DD.WORKFLOW_SEQ
 				FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, '') AS VARCHAR(MAX)) AS POSITION_ID_ARR,
 			CAST(STUFF((
-				SELECT ', ' + ISNULL(P.POSITION_NAME, '?') + ISNULL(' / ' + AP.POSITION_NAME, '') + CASE WHEN DD.IS_MANDATORY = 1 THEN ' *' ELSE '' END
+				SELECT ', ' + ISNULL(P.POSITION_NAME, '?') + CASE WHEN DD.IS_MANDATORY = 1 THEN ' *' ELSE '' END
 				FROM dbo.TB_M_WORKFLOW_DOC_D DD
 				LEFT JOIN dbo.TB_M_POSITION P ON P.POSITION_ID = DD.POSITION_ID
-				LEFT JOIN dbo.TB_M_POSITION AP ON AP.POSITION_ID = DD.ALT_POSITION_ID   -- either-of-two (P4)
 				WHERE DD.WORKFLOW_DOC_ID = W.WORKFLOW_DOC_ID
 				ORDER BY DD.WORKFLOW_SEQ
 				FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, '') AS VARCHAR(MAX)) AS POSITION_NAME,
@@ -68,8 +65,7 @@ BEGIN
 						ORDER BY D.CREATOR_LEVEL
 						FOR XML PATH(''), TYPE).value('.', 'VARCHAR(MAX)'), 1, 2, '')
 						+ ' not set for ' + ISNULL(M.DOCUMENT_CODE, '?')
-						+ CASE WHEN ISNULL(M.MGMT_SYSTEM, 'QMS') = 'QMS' THEN ' - those creators use the default level workflow'
-						       ELSE ' - those creators cannot create it yet: ' + M.MGMT_SYSTEM + ' has no default workflow' END
+						+ ' - those creators use the default level workflow'
 					END
 			END AS VARCHAR(MAX)) AS NOTES,
 			W.CREATED_DT,

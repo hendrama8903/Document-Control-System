@@ -6,8 +6,6 @@
         deleteFilePathFlag: "@ViewData["Delete-FilePath"]",
         templateCodes: @Html.Raw(ViewData["TemplateCodes"]),
         templateInfo: @Html.Raw(ViewData["TemplateInfo"]),
-        // management systems for the category's System (P3, 2026-11-20)
-        mgmtSystems: @Html.Raw(ViewData["MgmtSystems"] ?? "[]"),
         urls: {
             searchWithStatus: "@Url.Action("SearchWithStatus", "DocumentMaster")",
             systemValues: "@Url.Action("GetSystemCodeSystemValue", "MSystem")",
@@ -17,8 +15,7 @@
             addEdit: "@Url.Action("AddEdit", "DocumentMaster")",
             remove: "@Url.Action("Remove", "DocumentMaster")",
             removeSigningTemplate: "@Url.Action("RemoveSigningTemplate", "DocumentMaster")",
-            downloadTemplate: '@Html.Raw(Url.Action("DownloadTemplate", "DocumentMaster", new { code = "-1" }))',
-            downloadAttachment: '@Html.Raw(Url.Action("downloadAttachment", "DocumentMaster", new { path = "-1" }))'
+            downloadTemplate: '@Html.Raw(Url.Action("DownloadTemplate", "DocumentMaster", new { code = "-1" }))'
         }
     };
 </script>

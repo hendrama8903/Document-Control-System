@@ -7,9 +7,7 @@ CREATE OR ALTER PROCEDURE [dbo].[sp_DocumentMaster_Search]
 	@DOCUMENT_NAME		VARCHAR(255),
 	@LEVEL  					INT,
 	@PageNumber 			int,
-	@PageSize 				int,
-	-- Management System P3 (2026-11-20): only the categories of this system; NULL = every system
-	@MGMT_SYSTEM			VARCHAR(10) = NULL
+	@PageSize 				int
 AS
 BEGIN
 
@@ -26,7 +24,6 @@ BEGIN
 										S.SYSTEM_VALUE AS LEVEL_VAL,
 										D.FILE_PATH,
 										D.REVIEW_CYCLE_MONTHS,
-										D.MGMT_SYSTEM,
 										D.CREATED_DT,
 										D.CREATED_BY,
 										D.CHANGED_DT,
@@ -44,11 +41,6 @@ BEGIN
 									IF @DOCUMENT_NAME IS NOT NULL
 									BEGIN
 										SET @QUERY += ' AND D.DOCUMENT_NAME LIKE ''' + REPLACE(@DOCUMENT_NAME , '*', '%') + ''' '
-									END
-
-									IF NULLIF(@MGMT_SYSTEM, '') IS NOT NULL
-									BEGIN
-										SET @QUERY += ' AND D.MGMT_SYSTEM = ''' + REPLACE(@MGMT_SYSTEM, '''', '''''') + ''' '
 									END
 
 									IF @LEVEL IS NOT NULL

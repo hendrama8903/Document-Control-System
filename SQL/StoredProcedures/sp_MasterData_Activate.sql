@@ -64,10 +64,8 @@ BEGIN TRY
 		SELECT @CODE = DOCUMENT_CODE FROM dbo.TB_M_DOCUMENT WHERE DOCUMENT_ID = @ID AND ISNULL(DELETE_FLAG, 0) <> 2;
 		IF @CODE IS NULL
 			SET @RETURN_MSG = 'ERROR: Data not found. It may have been removed - refresh the page.';
-		-- per system since P3 (2026-11-20): PRO may be active in QMS and K3L at once
-		ELSE IF EXISTS (SELECT 1 FROM dbo.TB_M_DOCUMENT O JOIN dbo.TB_M_DOCUMENT C ON C.DOCUMENT_ID = @ID
-		                WHERE O.DOCUMENT_CODE = @CODE AND O.MGMT_SYSTEM = C.MGMT_SYSTEM AND ISNULL(O.DELETE_FLAG, 0) = 0 AND O.DOCUMENT_ID <> @ID)
-			SET @RETURN_MSG = 'ERROR: An active Document Category of the same system already uses code ' + @CODE + '.';
+		ELSE IF EXISTS (SELECT 1 FROM dbo.TB_M_DOCUMENT WHERE DOCUMENT_CODE = @CODE AND ISNULL(DELETE_FLAG, 0) = 0 AND DOCUMENT_ID <> @ID)
+			SET @RETURN_MSG = 'ERROR: An active Document Category already uses code ' + @CODE + '.';
 		ELSE
 			UPDATE dbo.TB_M_DOCUMENT SET DELETE_FLAG = 0, CHANGED_DT = GETDATE(), CHANGED_BY = @LOGIN_USER WHERE DOCUMENT_ID = @ID;
 	END
