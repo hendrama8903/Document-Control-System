@@ -33,13 +33,12 @@ namespace DMS.Models.Repo
         {
             List<SqlParameter> param = new List<SqlParameter>
             {
-                new SqlParameter ( "@CREATOR_LEVEL", CheckNullValue(data.CREATOR_LEVEL) ),
-                new SqlParameter ( "@DOCUMENT_LEVEL", CheckNullValue(data.@DOCUMENT_LEVEL) ),
+                new SqlParameter ( "@DOCUMENT_LEVEL", CheckNullValue(data.DOCUMENT_LEVEL) ),
                 new SqlParameter ( "@PageNumber", CheckNullValue(PageNumber) ),
                 new SqlParameter ( "@PageSize", CheckNullValue(PageSize) )
             };
 
-            string query = "EXEC [dbo].[sp_Workflow_DocSearch] @CREATOR_LEVEL,@DOCUMENT_LEVEL, @PageNumber, @PageSize";
+            string query = "EXEC [dbo].[sp_Workflow_DocSearch] @DOCUMENT_LEVEL, @PageNumber, @PageSize";
             IList<WorkflowDocArr> Result = db.WorkflowDocArr.FromSqlRaw<WorkflowDocArr>(query, param.ToArray()).ToList();
 
             return Result;
@@ -59,19 +58,6 @@ namespace DMS.Models.Repo
             return Result;
         }
 
-        public IList<WorkflowDoc> GetByName(WorkflowDoc data, DBContext db)
-        {
-            List<SqlParameter> param = new List<SqlParameter>
-            {
-                new SqlParameter ( "@DOCUMENT_LEVEL", CheckNullValue(data.DOCUMENT_LEVEL) )
-            };
-
-            string query = "EXEC [dbo].[sp_Workflow_DocGetByName] @DOCUMENT_LEVEL";
-            IList<WorkflowDoc> Result = db.WorkflowDoc.FromSqlRaw<WorkflowDoc>(query, param.ToArray()).ToList();
-
-            return Result;
-        }
-
         public DBResult InsertHeader(WorkflowDoc data, string loginUser, DBContext db)
         {
             SqlParameter returnVal = CreateSqlParameterOutputInt("@RETURN_VAL");
@@ -82,15 +68,14 @@ namespace DMS.Models.Repo
             {
                 returnVal,
                 new SqlParameter ( "@DOCUMENT_LEVEL", CheckNullValue(data.DOCUMENT_LEVEL) ),
-                new SqlParameter ( "@CREATOR_LEVEL", CheckNullValue(data.CREATOR_LEVEL) ),
                 new SqlParameter ( "@LOGIN_USER", loginUser ),
                 returnMsg,
                 returnId,
-                new SqlParameter ( "@DOCUMENT_ID", CheckNullValue(data.DOCUMENT_ID) ),
-                new SqlParameter ( "@IS_ACTIVE", data.IS_ACTIVE != false )
+                new SqlParameter ( "@IS_ACTIVE", data.IS_ACTIVE != false ),
+                new SqlParameter ( "@WORKFLOW_NAME", CheckNullValue(data.WORKFLOW_NAME) )
             };
 
-            string query = "EXEC @RETURN_VAL = [dbo].[sp_Workflow_DocInsertHeader] @DOCUMENT_LEVEL, @CREATOR_LEVEL, @LOGIN_USER, @RETURN_MSG OUTPUT, @RETURN_ID OUTPUT, @DOCUMENT_ID = @DOCUMENT_ID, @IS_ACTIVE = @IS_ACTIVE";
+            string query = "EXEC @RETURN_VAL = [dbo].[sp_Workflow_DocInsertHeader] @DOCUMENT_LEVEL = @DOCUMENT_LEVEL, @LOGIN_USER = @LOGIN_USER, @RETURN_MSG = @RETURN_MSG OUTPUT, @RETURN_ID = @RETURN_ID OUTPUT, @IS_ACTIVE = @IS_ACTIVE, @WORKFLOW_NAME = @WORKFLOW_NAME";
             int affectedRow = db.Database.ExecuteSqlRaw(query, param.ToArray());
 
             DBResult result = new DBResult(Convert.ToBoolean(returnVal.Value), returnMsg.Value.ToString(), Convert.ToInt32(returnId.Value));
@@ -111,14 +96,38 @@ namespace DMS.Models.Repo
                 new SqlParameter ( "@LOGIN_USER", loginUser ),
                 returnMsg,
                 new SqlParameter ( "@IS_MANDATORY", data.IS_MANDATORY == true ),
-                new SqlParameter ( "@LABEL", CheckNullValue(data.LABEL) )
+                new SqlParameter ( "@LABEL", CheckNullValue(data.LABEL) ),
+                new SqlParameter ( "@IS_CREATOR", data.IS_CREATOR == true )
             };
 
-            string query = "EXEC @RETURN_VAL = [dbo].[sp_Workflow_DocInsertDetail] @WORKFLOW_DOC_ID, @WORKFLOW_SEQ, @POSITION_ID, @LOGIN_USER, @RETURN_MSG OUTPUT, @IS_MANDATORY = @IS_MANDATORY, @LABEL = @LABEL";
+            string query = "EXEC @RETURN_VAL = [dbo].[sp_Workflow_DocInsertDetail] @WORKFLOW_DOC_ID, @WORKFLOW_SEQ, @POSITION_ID, @LOGIN_USER, @RETURN_MSG OUTPUT, @IS_MANDATORY = @IS_MANDATORY, @LABEL = @LABEL, @IS_CREATOR = @IS_CREATOR";
             int affectedRow = db.Database.ExecuteSqlRaw(query, param.ToArray());
 
             DBResult result = new DBResult(Convert.ToBoolean(returnVal.Value), returnMsg.Value.ToString());
             return result;
+        }
+
+        /// <summary>The categories a workflow serves (comma separated DOCUMENT_IDs; empty = default of its level).</summary>
+        public DBResult SetCategories(int workflowDocId, string documentIds, string loginUser, DBContext db, bool move = false)
+        {
+            SqlParameter returnVal = CreateSqlParameterOutputInt("@RETURN_VAL");
+            SqlParameter returnMsg = CreateSqlParameterOutputString("@RETURN_MSG");
+
+            List<SqlParameter> param = new List<SqlParameter>
+            {
+                returnVal,
+                new SqlParameter ( "@WORKFLOW_DOC_ID", workflowDocId ),
+                new SqlParameter ( "@DOCUMENT_IDS", documentIds ?? "" ),
+                new SqlParameter ( "@LOGIN_USER", loginUser ),
+                returnMsg,
+                new SqlParameter ( "@MOVE", move )
+            };
+
+            // move: a category in another active workflow is moved here (the form confirmed it first)
+            string query = "EXEC @RETURN_VAL = [dbo].[sp_Workflow_DocSetCategories] @WORKFLOW_DOC_ID, @DOCUMENT_IDS, @LOGIN_USER, @RETURN_MSG OUTPUT, @MOVE = @MOVE";
+            db.Database.ExecuteSqlRaw(query, param.ToArray());
+
+            return new DBResult(Convert.ToBoolean(returnVal.Value), returnMsg.Value.ToString());
         }
 
         public DBResult Delete(WorkflowDoc data, string loginUser, DBContext db)
@@ -182,12 +191,9 @@ namespace DMS.Models.Repo
                         {
                             IS_ACTIVE = Convert.ToBoolean(r["IS_ACTIVE"]),
                             DOCUMENT_LEVEL = Convert.ToInt32(r["DOCUMENT_LEVEL"]),
-                            CREATOR_LEVEL = Convert.ToInt32(r["CREATOR_LEVEL"]),
-                            IS_CATEGORY_WORKFLOW = r["DOCUMENT_ID"] != DBNull.Value,
-                            DOCUMENT_CODE = r["DOCUMENT_CODE"] == DBNull.Value ? null : Convert.ToString(r["DOCUMENT_CODE"]),
-                            HAS_DEFAULT_WORKFLOW = Convert.ToBoolean(r["HAS_DEFAULT_WORKFLOW"]),
-                            DEPENDENT_CATEGORIES = r["DEPENDENT_CATEGORIES"] == DBNull.Value ? null : Convert.ToString(r["DEPENDENT_CATEGORIES"]),
-                            CREATOR_USERS = Convert.ToInt32(r["CREATOR_USERS"]),
+                            IS_DEFAULT = Convert.ToBoolean(r["IS_DEFAULT"]),
+                            CATEGORY_CODES = r["CATEGORY_CODES"] == DBNull.Value ? null : Convert.ToString(r["CATEGORY_CODES"]),
+                            HAS_FALLBACK = Convert.ToBoolean(r["HAS_FALLBACK"]),
                             IN_PROGRESS_DOCS = Convert.ToInt32(r["IN_PROGRESS_DOCS"]),
                             REJECTED_DOCS = Convert.ToInt32(r["REJECTED_DOCS"]),
                         };
@@ -246,6 +252,7 @@ namespace DMS.Models.Repo
                                 IS_MANDATORY = B("IS_MANDATORY"),
                                 APPROVER = S("APPROVER"),
                                 APPROVER_NAME = S("APPROVER_NAME"),
+                                IS_ESCALATED = B("IS_ESCALATED"),
                             });
                         }
                     }

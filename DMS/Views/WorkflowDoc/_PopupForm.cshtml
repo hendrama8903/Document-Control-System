@@ -1,5 +1,9 @@
 <link rel="stylesheet" href="~/css/views/WorkflowDoc/_PopupForm.css" asp-append-version="true" />
 
+@* Approval workflow form, simplified 2026-12-14 (SQL/WorkflowSimplify_Migration_20261214.sql):
+   no creator level - step 1 is always the creator; one workflow can serve several categories;
+   steps at or below the creator's level are skipped and, when none is left, the approval goes up.
+   Name and Level on one row; the categories of the level as checkboxes (request Hendra 2026-12-14). *@
 <div class="modal fade" id="modalAddEdit" role="dialog" aria-labelledby="basicModal" aria-hidden="true" data-backdrop="static" data-keyboard="false">
     <div class="modal-dialog modal-md">
         <div class="modal-content">
@@ -7,84 +11,51 @@
                 <div class="wfd-header-icon"><i class="fa fa-sitemap"></i></div>
                 <div>
                     <div class="wfd-header-title" id="modal-title">Edit Workflow</div>
-                    <div class="wfd-header-sub">Manage document level and position within the workflow</div>
+                    <div class="wfd-header-sub">Who approves documents of the chosen categories</div>
                 </div>
                 <button type="button" class="wfd-close" data-dismiss="modal"><i class="fa fa-times"></i></button>
             </div>
 
             <div class="wfd-body">
-                <div class="wfd-card">
-                    @* One row to save height (request Hendra 2026-11-10); the category help moved to the info icon. *@
-                    <div class="row">
-                        <div class="col-sm-4 form-group">
-                            <label>Document Level<span class="text-red"> *</span></label>
+                <div class="wfd-card wfd-head-card">
+                    <div class="wfd-head-row">
+                        <div class="form-group wfd-f-name">
+                            <label for="addEditWorkflowName">Workflow Name<span class="text-red"> *</span></label>
+                            <input type="text" class="form-control" id="addEditWorkflowName" maxlength="100" placeholder="e.g. Level 3 - SOP" />
+                        </div>
+                        <div class="form-group wfd-f-level">
+                            <label>Level<span class="text-red"> *</span></label>
                             <div class="wfd-select-icon"><select class="form-control" id="addEditWorkflowDocLevel"></select></div>
                         </div>
-                        <div class="col-sm-8 form-group">
-                            <label>Creator Level<span class="text-red"> *</span></label>
-                            <div class="wfd-select-icon"><select class="form-control" id="addEditPositionName"></select></div>
-                        </div>
                     </div>
-                    <div class="row">
-                        <div class="col-sm-12 form-group">
-                            <label>Document Category <span class="wfd-optional">(optional)</span>
-                                <i class="fa fa-info-circle wfd-info" data-toggle="tooltip" data-placement="top"
-                                   title="Leave empty for the default workflow of this level, or choose a category for its own approval chain."></i>
-                            </label>
-                            <div class="wfd-select-icon"><select class="form-control" id="addEditWorkflowCategory"></select></div>
-                        </div>
+                    <div class="form-group wfd-f-cats">
+                        <label>Document Categories
+                            <span class="wfd-cat-count" id="wfdCatCount"></span>
+                            <i class="fa fa-info-circle wfd-info" data-toggle="tooltip" data-placement="top"
+                               title="Tick the categories that use this workflow. None ticked = the default workflow of the level (used by categories without a workflow of their own). A category already used by another active workflow is greyed out."></i>
+                        </label>
+                        <div class="wfd-cats" id="wfdCats"></div>
+                        <div class="wfd-help" id="wfdCatLegend" style="display:none;"><i class="fa fa-link"></i> already in another workflow - ticking it moves it to this one</div>
                     </div>
                 </div>
 
                 <div class="wfd-section-title">
-                    <i class="fa fa-user-plus"></i>
+                    <i class="fa fa-list-ol"></i>
                     <div class="wfd-section-title-text">
-                        New Level &amp; Position
-                        <span>Choose a level and position, then click Add to include it</span>
+                        Approval Steps
+                        <span>In order from first to last - drag <i class="fa fa-bars wfd-inline-grip"></i> to change it</span>
                     </div>
                 </div>
-                <div class="wfd-card">
-                    <div class="row">
-                        <div class="col-sm-2 form-group">
-                            <label>Level<span class="text-red"> *</span></label>
-                            <div class="wfd-select-icon"><select class="form-control select2s" id="addEditWorkflowSeq"></select></div>
-                        </div>
-                        <div class="col-sm-8 form-group">
-                            <label>Position<span class="text-red"> *</span></label>
-                            <div class="wfd-select-icon"><select class="form-control" id="addEditPositionName2"></select></div>
-                        </div>
-                        <div class="col-sm-2 form-group">
-                            <label>&nbsp;</label>
-                            <label class="wfd-check" title="If nobody holds this position for the document creator, the document cannot be submitted. Unchecked steps are skipped instead.">
-                                <input type="checkbox" id="addEditMandatory" /> Mandatory
-                            </label>
-                        </div>
+                <div class="wfd-card wfd-steps-card">
+                    <ol class="wfd-steps" id="wfdSteps"></ol>
+                    <div class="wfd-add-row">
+                        <div class="wfd-select-icon wfd-add-position"><select class="form-control" id="addEditPositionName2"></select></div>
+                        <button type="button" class="wfd-btn wfd-btn-success" id="btn_add_detail"><i class="fa fa-plus"></i> Add Step</button>
                     </div>
-                    <div class="wfd-detail-actions">
-                        <button type="button" class="wfd-btn wfd-btn-outline" id="btn_clear_detail"><i class="fa fa-refresh"></i> Reset</button>
-                        <button type="button" class="wfd-btn wfd-btn-success" id="btn_add_detail"><i class="fa fa-plus"></i> Add</button>
+                    <div class="wfd-help wfd-rule">
+                        <i class="fa fa-info-circle"></i>
+                        Steps at or below the creator's position are skipped automatically; if none is left, the next position above approves.
                     </div>
-                </div>
-
-                <div class="wfd-section-title">
-                    <i class="fa fa-list-ul"></i>
-                    <div class="wfd-section-title-text">
-                        Level &amp; Position List
-                        <span>Ordered from lowest to highest level - drag <i class="fa fa-bars wfd-inline-grip"></i> to change the order</span>
-                    </div>
-                </div>
-                <div class="wfd-card wfd-table-card">
-                    <table id="detailgrid" class="table" width="100%" style="min-width:auto;">
-                        <thead>
-                            <tr>
-                                <th width="14%" class="text-center">Level</th>
-                                <th width="56%">Position</th>
-                                <th class="hide">PositionId</th>
-                                <th width="16%" class="text-center">Mandatory</th>
-                                <th width="14%" class="text-center">Action</th>
-                            </tr>
-                        </thead>
-                    </table>
                 </div>
             </div>
 

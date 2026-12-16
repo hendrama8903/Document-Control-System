@@ -1238,10 +1238,14 @@ var gDocumentClassified = null;
 var gDocumentCreatedDate = null;
 var gApprovalMode = null;
 var gDocumentLevel = null;
+var gDocumentCategoryId = null;   // DOCUMENT_ID of the document being approved
 var gDocumentRevision = null;
 
-// Level 4 (Checksheet / Form): approval without signatures; the server applies the same rule.
-function isUnsignedLevel(level) {
+// Approval without signatures: the categories with Approval Sheet = No signature in Document Category
+// (2026-12-15; before: Level 4); the server applies the same rule (ApprovalSheetModeService).
+function isUnsignedCategory(documentId, level) {
+    var ids = documentMaintenanceConfig.unsignedCategoryIds;
+    if (Array.isArray(ids) && documentId != null && documentId !== "") return ids.indexOf(parseInt(documentId, 10)) >= 0;
     return String(level) === "4";
 }
 var gImpactOther = null;
@@ -1267,7 +1271,7 @@ $(document).ready(function () {
     //Updated By Arie (2023-08-24)
     initRevisionDocumentLookup();
     $('#addEditDocumentNo2').data('select2').$container.addClass('hide');
-    setDataSelect2WithParam("addEditDocumentLevel", documentMaintenanceConfig.urls.mSystemGetSystemCodeBySystemType, "- Choose -", "LEVEL_CODE");
+    setLevelSelect2("addEditDocumentLevel", documentMaintenanceConfig.urls.mSystemGetSystemCodeBySystemType, "- Choose -");
 
     setDataSelect2WithParam("addEditDocumentType", documentMaintenanceConfig.urls.systemValues, "- Choose -", "DOCUMENT_TYPE");
     setDataSelect2("addEditDocumentCode", documentMaintenanceConfig.urls.getDocumentCodeByLevel, "- Choose -");
@@ -1428,6 +1432,7 @@ function onApprovalPrepare() {
     gDocumentCreatedDate = row.CREATED_DT;
     gApprovalId = row.APPROVAL_ID;
     gDocumentLevel = row.LEVEL_CODE;
+    gDocumentCategoryId = row.DOCUMENT_ID;
     gDocumentRevision = row.REVISION;
 
     getApprovalHeader();
@@ -1737,7 +1742,7 @@ function renderRelatedDivisionAckGrid(data) {
 
 // "Mengetahui" wajib tanda tangan elektronik (2026-11-06)
 function onAcknowledgeRelatedDivisionPrepare(divisionCode) {
-    if (isUnsignedLevel(gDocumentLevel)) {
+    if (isUnsignedCategory(gDocumentCategoryId, gDocumentLevel)) {
         showConfirmMesg("Acknowledge this document on behalf of division " + divisionCode + "?", function () { onAcknowledgeRelatedDivision(divisionCode, null); }, "Confirmation", "Acknowledge", "Cancel");
         return;
     }
@@ -2376,6 +2381,12 @@ function fcAutoMarkCard(a) {
         $card.append('<p class="fc-sub">This file has no DCS_ markers. When you save, DCS adds them from the <b>' + template
             + '</b> template, so the document data and signatures print in the right place. The file content is not changed.'
             + (a.moved ? ' Some labels sit in a different row or column than in the template; the markers follow them.' : '') + '</p>');
+        // Approval Sheet = Separate sheet (2026-12-15): the template's approval sheet is printed
+        if (a.systemSheet) {
+            $card.append('<p class="fc-sub"><i class="fa fa-file-text-o"></i> The <b>' + insightEsc(a.approvalSheet || 'approval sheet')
+                + '</b> is printed from the official <b>' + template + '</b> template, with the signatures of the approvers'
+                + ' - the one in your file is not used.</p>');
+        }
         var items = found.map(function (x) {
             // label comes quoted from the server ("No. Dokumen" / next to "PROSEDUR")
             return '<li><b>' + insightEsc(x.field) + '</b>: ' + insightEsc(x.label) + sheetList(x.sheets) + '</li>';
@@ -2527,18 +2538,23 @@ function renderApprovalPreview(steps) {
     }
     if (first.STATUS == "NO_WORKFLOW") {
         $box.addClass('has-error').append($title)
-            .append('<div class="adf-ap-msg"><i class="fa fa-times-circle"></i> No approval workflow for this level and position (' + esc(first.CREATOR_POSITION) + '). Ask the admin to add it in Approval Workflow Setup.</div>')
+            .append('<div class="adf-ap-msg"><i class="fa fa-times-circle"></i> No approval workflow for this document category. Ask the admin to add it in Approval Workflow Setup.</div>')
             .show();
         return;
     }
 
-    var approvers = steps.filter(function (s) { return s.STATUS != "SKIP" && s.STATUS != "SAME"; }).length;
+    // LOWER (2026-12-14): the step's position is at or below the creator's - not needed
+    var approvers = steps.filter(function (s) { return s.STATUS != "SKIP" && s.STATUS != "SAME" && s.STATUS != "LOWER"; }).length;
     $title.append('<span class="adf-ap-count">' + approvers + ' step' + (approvers != 1 ? 's' : '') + '</span>')
         .append('<span class="adf-ap-kind">' + (first.IS_CATEGORY_WORKFLOW ? 'Category workflow' : 'Default workflow') + '</span>');
     $box.append($title);
 
     var $flow = $('<div class="adf-ap-flow"></div>');
     var missing = [], skipped = [];
+
+    // steps that are not needed for this creator are left out of the timeline
+    var lowered = steps.filter(function (s) { return s.STATUS == "LOWER"; }).length;
+    steps = steps.filter(function (s) { return s.STATUS != "LOWER"; });
 
     steps.forEach(function (s, i) {
         var state = s.STATUS == "AUTO" ? "done" : s.STATUS == "MISSING" ? "missing"
@@ -2552,6 +2568,7 @@ function renderApprovalPreview(steps) {
         var role = label;
         if (s.POSITION_NAME && label.toLowerCase().indexOf(String(s.POSITION_NAME).toLowerCase()) < 0) role += " · " + s.POSITION_NAME;
         if (state == "done") role = "Creator · " + role;
+        if (s.IS_ESCALATED) role += " · next level up";
         // most steps are required, so only the exception is marked
         var optional = !s.IS_MANDATORY && state == "next" ? ' <span class="adf-ap-opt">Optional</span>' : '';
 
@@ -2571,6 +2588,10 @@ function renderApprovalPreview(steps) {
             '. Complete User Position before saving.</div>');
     } else if (skipped.length > 0) {
         $box.append('<div class="adf-ap-note"><i class="fa fa-info-circle"></i> Skipped: ' + esc(skipped.join(", ")) + ' (no one holds this position).</div>');
+    }
+    if (lowered > 0 && missing.length == 0) {
+        $box.append('<div class="adf-ap-note"><i class="fa fa-info-circle"></i> ' + lowered + ' step' + (lowered != 1 ? 's are' : ' is')
+            + ' not needed: the position is at or below yours.' + (steps.some(function (s) { return s.IS_ESCALATED; }) ? ' The approval goes to the next level up.' : '') + '</div>');
     }
     $box.show();
 }
@@ -3244,7 +3265,7 @@ function confirmAddEditData() {
     var creator = $('#addEditDocumentCreator').val();
     // Level 4 (Checksheet / Form) is approved without signatures (2026-11-09).
     if (gScreenMode == "ADD" && creator && String(creator).toLowerCase() == String(gCurrentUsername).toLowerCase()
-        && !isUnsignedLevel($("#addEditDocumentLevel").val())) {
+        && !isUnsignedCategory((($("#addEditDocumentCode").val() || "").split("|")[0]), $("#addEditDocumentLevel").val())) {
         openSignaturePad({
             title: "Sign as document creator",
             // not numbered yet: the title only
@@ -3987,7 +4008,7 @@ function dmApprovalStepRole(seq) {
 // Approve wajib tanda tangan elektronik (Draw/Type, 2026-11-06) - dialognya
 // sekaligus jadi konfirmasi; Reject tetap pakai konfirmasi biasa.
 function onApproveRejectPrepare() {
-    if (gApprovalMode == "approve" && isUnsignedLevel(gDocumentLevel)) {
+    if (gApprovalMode == "approve" && isUnsignedCategory(gDocumentCategoryId, gDocumentLevel)) {
         showConfirmMesg("Approve Document \"" + confirmText(gDocumentNo) + "\"?", function () { onApproveReject(null); }, "Confirmation", "Approve", "Cancel");
         return;
     }

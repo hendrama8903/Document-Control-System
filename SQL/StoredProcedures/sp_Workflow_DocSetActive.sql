@@ -2,43 +2,62 @@ SET ANSI_NULLS ON
 GO
 SET QUOTED_IDENTIFIER ON
 GO
--- Aktifkan/nonaktifkan alur. Mengaktifkan ditolak kalau kombinasi (level, level
--- pembuat, kategori) yang sama sudah punya alur aktif. Request Hendra 2026-11-07.
+-- Aktifkan/nonaktifkan alur. Request Hendra 2026-11-07.
+-- 2026-12-14 (WorkflowSimplify_Migration_20261214.sql): activating is refused when another active
+-- workflow already serves one of its categories, or (a default workflow) when its level already
+-- has an active default. The old per-creator-level rows cannot be activated again.
 CREATE OR ALTER PROCEDURE [dbo].[sp_Workflow_DocSetActive]
 	@WORKFLOW_DOC_ID INT,
-	@IS_ACTIVE			 BIT,
-	@LOGIN_USER 		 VARCHAR(255),
-	@RETURN_MSG 		 VARCHAR(MAX) OUTPUT
+	@IS_ACTIVE       BIT,
+	@LOGIN_USER      VARCHAR(255),
+	@RETURN_MSG      VARCHAR(MAX) OUTPUT
 AS
 BEGIN TRY
 	SET NOCOUNT ON;
-
 	DECLARE @PROCESS_ID BIGINT,
-					@LOCATION VARCHAR(255) = 'sp_Workflow_DocSetActive';
+					@LOCATION VARCHAR(255) = 'sp_Workflow_DocSetActive',
+					@LEVEL INT, @LEGACY BIT, @CONFLICT VARCHAR(MAX);
 
 	EXEC sp_StartLog @PROCESS_ID OUTPUT, 'Workflow Document Master', 'Set Active', @LOCATION, @LOGIN_USER
 
-	IF NOT EXISTS (SELECT 1 FROM [dbo].[TB_M_WORKFLOW_DOC_H] WHERE WORKFLOW_DOC_ID = @WORKFLOW_DOC_ID)
+	SELECT @LEVEL = DOCUMENT_LEVEL, @LEGACY = CASE WHEN CREATOR_LEVEL IS NULL THEN 0 ELSE 1 END
+	FROM [dbo].[TB_M_WORKFLOW_DOC_H] WHERE WORKFLOW_DOC_ID = @WORKFLOW_DOC_ID;
+
+	IF @LEVEL IS NULL
 	BEGIN
 		SET @RETURN_MSG = 'ERROR: Workflow not found. It may have been deleted - refresh the page.';
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
 		RETURN 0;
 	END
 
-	IF @IS_ACTIVE = 1 AND EXISTS (
-		SELECT 1
-		FROM [dbo].[TB_M_WORKFLOW_DOC_H] T
-		JOIN [dbo].[TB_M_WORKFLOW_DOC_H] O
-			ON O.DOCUMENT_LEVEL = T.DOCUMENT_LEVEL
-			AND O.CREATOR_LEVEL = T.CREATOR_LEVEL
-			AND ISNULL(O.DOCUMENT_ID, 0) = ISNULL(T.DOCUMENT_ID, 0)
-			AND O.WORKFLOW_DOC_ID <> T.WORKFLOW_DOC_ID
-			AND O.IS_ACTIVE = 1
-		WHERE T.WORKFLOW_DOC_ID = @WORKFLOW_DOC_ID)
+	IF @IS_ACTIVE = 1 AND @LEGACY = 1
 	BEGIN
-		SET @RETURN_MSG = 'ERROR: Another active workflow already exists for this combination. Deactivate it first.';
+		SET @RETURN_MSG = 'ERROR: This is an old per-creator-level workflow, kept for history only. Create a new workflow instead.';
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
 		RETURN 0;
+	END
+
+	IF @IS_ACTIVE = 1
+	BEGIN
+		SELECT @CONFLICT = STRING_AGG(M.DOCUMENT_CODE + ' (' + ISNULL(H.WORKFLOW_NAME, '#' + CAST(H.WORKFLOW_DOC_ID AS VARCHAR)) + ')', ', ')
+		FROM dbo.TB_M_WORKFLOW_DOC_CATEGORY T
+		JOIN dbo.TB_M_WORKFLOW_DOC_CATEGORY K ON K.DOCUMENT_ID = T.DOCUMENT_ID AND K.WORKFLOW_DOC_ID <> T.WORKFLOW_DOC_ID
+		JOIN dbo.TB_M_WORKFLOW_DOC_H H ON H.WORKFLOW_DOC_ID = K.WORKFLOW_DOC_ID AND H.IS_ACTIVE = 1 AND H.CREATOR_LEVEL IS NULL
+		JOIN dbo.TB_M_DOCUMENT M ON M.DOCUMENT_ID = T.DOCUMENT_ID
+		WHERE T.WORKFLOW_DOC_ID = @WORKFLOW_DOC_ID;
+
+		IF @CONFLICT IS NULL AND NOT EXISTS (SELECT 1 FROM dbo.TB_M_WORKFLOW_DOC_CATEGORY WHERE WORKFLOW_DOC_ID = @WORKFLOW_DOC_ID)
+			SELECT TOP 1 @CONFLICT = 'Level ' + CAST(@LEVEL AS VARCHAR) + ' default (' + ISNULL(H.WORKFLOW_NAME, '#' + CAST(H.WORKFLOW_DOC_ID AS VARCHAR)) + ')'
+			FROM dbo.TB_M_WORKFLOW_DOC_H H
+			WHERE H.IS_ACTIVE = 1 AND H.CREATOR_LEVEL IS NULL AND H.DOCUMENT_LEVEL = @LEVEL AND H.WORKFLOW_DOC_ID <> @WORKFLOW_DOC_ID
+			AND NOT EXISTS (SELECT 1 FROM dbo.TB_M_WORKFLOW_DOC_CATEGORY K WHERE K.WORKFLOW_DOC_ID = H.WORKFLOW_DOC_ID);
+
+		IF @CONFLICT IS NOT NULL
+		BEGIN
+			SET @RETURN_MSG = 'ERROR: Already served by another active workflow: ' + @CONFLICT + '. Deactivate it first.';
+			EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
+			RETURN 0;
+		END
 	END
 
 	UPDATE [dbo].[TB_M_WORKFLOW_DOC_H]
@@ -50,7 +69,6 @@ BEGIN TRY
 	SET @RETURN_MSG = CASE WHEN @IS_ACTIVE = 1 THEN 'Workflow activated' ELSE 'Workflow deactivated' END;
 	EXEC sp_WriteLog @PROCESS_ID, '2', 'INF', @RETURN_MSG, @LOCATION, @LOGIN_USER
 	RETURN 1;
-
 END TRY
 BEGIN CATCH
 	SET @RETURN_MSG = 'ERROR: ' + ERROR_PROCEDURE() +': '+ ERROR_MESSAGE() + ', at line = ' +  CAST(ERROR_LINE() AS VARCHAR);

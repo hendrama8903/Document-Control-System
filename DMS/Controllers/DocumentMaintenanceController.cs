@@ -143,6 +143,9 @@ namespace DMS.Controllers
                     .ToList()
                 : new List<string>();
             ViewData["TemplateCodes"] = System.Text.Json.JsonSerializer.Serialize(templateCodes);
+
+            // categories approved without signatures (Approval Sheet = No signature, 2026-12-15)
+            ViewData["UnsignedCategoryIds"] = System.Text.Json.JsonSerializer.Serialize(Services.ApprovalSheetModeService.UnsignedIds(db));
         }
 
         // Daftar divisi utk checkbox "Related Division" (fitur SPR/SIPOCOR Level 2,
@@ -914,12 +917,16 @@ namespace DMS.Controllers
                         && Services.TemplateMarkerService.RequiresMarkers(documentId) && !IsUnsignedCategory(documentId))
                     {
                         var marked = Services.TemplateAutoMarkService.Apply(workbook,
-                            Services.TemplateAutoMarkService.CategoryTemplatePath(db, Environment.WebRootPath, documentId));
+                            Services.TemplateAutoMarkService.CategoryTemplatePath(db, Environment.WebRootPath, documentId),
+                            UsesTemplateApprovalSheet(documentId));
                         autoMark = new
                         {
                             ok = marked.Ok,
                             attempted = marked.Attempted,
                             template = marked.TemplateName,
+                            // Approval Sheet = Separate sheet: the template's approval sheet is printed (2026-12-15)
+                            systemSheet = marked.SystemApprovalSheet,
+                            approvalSheet = marked.ApprovalSheet,
                             moved = marked.Placed.Any(p => p.Moved),
                             found = marked.PlacedByField().Select(x => new { field = x.Field, label = x.Label, sheets = x.Sheets }),
                             missing = marked.MissingForCard().Select(x => new { label = x.Label, sheets = x.Sheets }),
@@ -2448,6 +2455,18 @@ namespace DMS.Controllers
                 {
                     workbook.LoadDocument(fullPath);
 
+                    // Approval Sheet = Separate sheet from template (PDM, PRO; Hendra 2026-12-15): the
+                    // template's approval sheet replaces the file's own (or goes after the first sheet),
+                    // in memory only - a file made from the template carries its own signature markers
+                    // and is printed as it is.
+                    if (UsesTemplateApprovalSheet(documentMaintenance.DOCUMENT_ID)
+                        && !workbook.Worksheets.Any(ws => Services.TemplateMarkerService.Collect(workbook, ws).Keys
+                               .Any(k => k.StartsWith("SIGN_", StringComparison.OrdinalIgnoreCase))))
+                    {
+                        Services.TemplateAutoMarkService.InsertApprovalSheet(workbook,
+                            Services.TemplateAutoMarkService.CategoryTemplatePath(db, webRootPath, documentMaintenance.DOCUMENT_ID));
+                    }
+
                     // Mode penanda DCS_ (opsi B, keputusan Hendra 2026-11-06): kalau file
                     // punya Named Range berawalan "DCS_", posisi seluruh field pengesahan
                     // dibaca dari penanda di file itu sendiri dan TB_M_EXCEL_TEMPLATE
@@ -3938,12 +3957,16 @@ namespace DMS.Controllers
         // (decision Hendra 2026-11-09).
         public const int UnsignedLevel = 4;
 
+        // Approval Sheet = No signature in Document Category (2026-12-15; not set = Level 4)
         private bool IsUnsignedCategory(int? documentId)
         {
             if (documentId == null) return false;
-            DocumentMaster category = documentMasterRepo.GetByKey(new DocumentMaster { DOCUMENT_ID = documentId }, db);
-            return category?.LEVEL == UnsignedLevel;
+            return Services.ApprovalSheetModeService.Get(db, documentId) == Services.ApprovalSheetModeService.None;
         }
+
+        // Approval Sheet = Separate sheet from template (PDM, PRO; 2026-12-15)
+        private bool UsesTemplateApprovalSheet(int? documentId) =>
+            documentId != null && Services.ApprovalSheetModeService.Get(db, documentId) == Services.ApprovalSheetModeService.Sheet;
 
         // Address put in QR links: the configured server address, or the one this request came in on.
         private string QrVerifyBaseUrl()
@@ -4034,7 +4057,8 @@ namespace DMS.Controllers
                 original = ms.ToArray();
             }
             string templatePath = Services.TemplateAutoMarkService.CategoryTemplatePath(db, Environment.WebRootPath, documentId);
-            return Services.TemplateAutoMarkService.MarkFile(original, Path.GetExtension(file.FileName).ToLowerInvariant(), templatePath);
+            return Services.TemplateAutoMarkService.MarkFile(original, Path.GetExtension(file.FileName).ToLowerInvariant(), templatePath,
+                UsesTemplateApprovalSheet(documentId));
         }
 
         private string ValidateTemplateConfiguration(IFormFile file, int? documentId, out byte[] autoMarkedFile)

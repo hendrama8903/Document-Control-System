@@ -11,7 +11,8 @@ GO
 --   SECTION    division + department + section      (Staff, Section Head, Supervisor, ...)
 -- Head positions (2-7) have one holder per organisation unit. A user has one position;
 -- Executive Officer (5) may hold several divisions (the controller deletes first, then
--- calls this once per division).
+-- calls this once per division), or none = all divisions (2026-12-15,
+-- SQL/ExecutiveOfficerAllDivisions_20261215.sql).
 CREATE OR ALTER PROCEDURE [dbo].[sp_UserPosition_InsertUpdate]
 	@USERNAME 			VARCHAR(255),
 	@POSITION_ID		INT,
@@ -54,7 +55,7 @@ BEGIN TRY
 	IF @scope = 'DEPARTMENT' SET @SECTION_ID = NULL;
 	IF LEN(ISNULL(@DIVISION, '')) < 1 SET @DIVISION = NULL;
 
-	IF @scope IN ('DIVISION', 'DEPARTMENT', 'SECTION') AND @DIVISION IS NULL
+	IF @scope IN ('DIVISION', 'DEPARTMENT', 'SECTION') AND @DIVISION IS NULL AND @POSITION_ID <> 5
 	BEGIN
 		SET @RETURN_MSG = 'ERROR: Division should not be null';
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER

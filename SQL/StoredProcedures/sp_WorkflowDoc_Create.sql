@@ -58,7 +58,7 @@ BEGIN TRY
 
 	IF @WORKFLOW_DOC_ID IS NULL
 	BEGIN
-		SET @RETURN_MSG = 'ERROR: Workflow for Document level ' + CAST(@DOCUMENT_LEVEL AS VARCHAR) + ' and creator level ' + @POSITION_NAME + ' not found.'
+		SET @RETURN_MSG = 'ERROR: No active approval workflow for Document Level ' + CAST(@DOCUMENT_LEVEL AS VARCHAR) + ' and this category. Ask the admin to add it in Approval Workflow Setup.'
 		RETURN 0;
 	END
 
@@ -103,7 +103,7 @@ BEGIN TRY
 	-- dokumen akan macet permanen di "Waiting Approval".
 	IF NOT EXISTS (SELECT 1 FROM @STEPS WHERE APPROVER IS NOT NULL)
 	BEGIN
-		SET @RETURN_MSG = 'ERROR: No approver found for any step in this workflow (Document level ' + CAST(@DOCUMENT_LEVEL AS VARCHAR) + ', creator level ' + @POSITION_NAME + ') - all positions in the chain are unfilled.';
+		SET @RETURN_MSG = 'ERROR: No approver found for any step in this workflow (Document level ' + CAST(@DOCUMENT_LEVEL AS VARCHAR) + ', creator ' + @POSITION_NAME + ') - all positions in the chain are unfilled.';
 		RETURN 0;
 	END
 
@@ -137,7 +137,7 @@ BEGIN TRY
 
 	IF @@ROWCOUNT = 0
 	BEGIN
-		SET @RETURN_MSG = 'ERROR: Create Workflow for Document level ' + CAST(@DOCUMENT_LEVEL AS VARCHAR) + ' and creator level ' + @POSITION_NAME
+		SET @RETURN_MSG = 'ERROR: Create Workflow for Document level ' + CAST(@DOCUMENT_LEVEL AS VARCHAR) + ' and creator ' + @POSITION_NAME
 		RETURN 0;
 	END
 
@@ -188,7 +188,7 @@ BEGIN TRY
 	END
 
 	SET @RETURN_ID = @APPROVAL_ID;
-	SET @RETURN_MSG = 'Successfully Create Workflow for Document level ' + CAST(@DOCUMENT_LEVEL AS VARCHAR) + ' and creator level ' + @POSITION_NAME
+	SET @RETURN_MSG = 'Successfully Create Workflow for Document level ' + CAST(@DOCUMENT_LEVEL AS VARCHAR) + ' and creator ' + @POSITION_NAME
 		+ CASE WHEN @IS_CATEGORY_WORKFLOW = 1 THEN ' (category workflow)' ELSE '' END;
 	RETURN 1;
 

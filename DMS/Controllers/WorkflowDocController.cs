@@ -84,18 +84,7 @@ namespace DMS.Controllers
             try
             {
                 IList<WorkflowDoc> result = workflowDocRepo.GetByCode(data, db);
-                WorkflowDoc first = result.FirstOrDefault();
-                // CREATOR_LEVEL = POSITION_LEVEL pembuat (bukan POSITION_ID) - teksnya
-                // dibentuk dari semua jabatan di level itu, sama seperti dropdown.
-                string creatorText = first?.CREATOR_LEVEL == null ? null : CreatorLevelText(first.CREATOR_LEVEL.Value);
-                string categoryText = null;
-                if (first?.DOCUMENT_ID != null)
-                {
-                    DocumentMaster category = DocumentMasterRepo.Instance.Search(new DocumentMaster { DOCUMENT_ID = first.DOCUMENT_ID }, db, null, null)
-                        .FirstOrDefault(m => m.DOCUMENT_ID == first.DOCUMENT_ID);
-                    categoryText = category == null ? "#" + first.DOCUMENT_ID : category.DOCUMENT_CODE + " - " + category.DOCUMENT_NAME;
-                }
-                return Json(new { status = true, data = result, creatorText, categoryText });
+                return Json(new { status = true, data = result });
             }
             catch (Exception ex)
             {
@@ -103,34 +92,43 @@ namespace DMS.Controllers
             }
         }
 
+        /// <summary>
+        /// Saves a workflow (2026-12-14): name, level, categories (none = default of the level) and the
+        /// approval steps in order. The creator's step ("Dibuat Oleh") is always put first here - the
+        /// browser sends the approval steps only. Editing replaces the workflow (delete + save) in one
+        /// transaction; its level and active state stay as saved.
+        /// </summary>
         [HttpPost]
         public ActionResult AddEdit([FromBody] List<WorkflowDoc> data)
         {
             if (data == null || data.Count == 0)
             {
-                return Json(new { status = false, message = "Detail Workflow cannot be empty" });
+                return Json(new { status = false, message = "Workflow data is empty." });
             }
             if (!HasFunction(data[0].WORKFLOW_DOC_ID == null ? "WORKFLOWDOC-ADD" : "WORKFLOWDOC-EDIT"))
             {
                 return NotAuthorized();
             }
+            var steps = data.Where(w => w.IS_CREATOR != true && w.POSITION_ID != null).ToList();
+            if (steps.Count == 0)
+            {
+                return Json(new { status = false, message = "Add at least one approval step." });
+            }
 
-            // Hapus alur lama + simpan ulang dalam SATU transaksi: dulu kalau simpan
-            // header/detail gagal (mis. kombinasi dobel), alur lama sudah terlanjur
-            // terhapus.
             using var transaction = db.Database.BeginTransaction();
             try
             {
-                WorkflowDoc temp = new WorkflowDoc();
-                temp.WORKFLOW_DOC_ID = data[0].WORKFLOW_DOC_ID;
-                temp.DOCUMENT_LEVEL  = data[0].DOCUMENT_LEVEL;
-                temp.CREATOR_LEVEL   = data[0].CREATOR_LEVEL;
-                temp.DOCUMENT_ID     = data[0].DOCUMENT_ID;
+                WorkflowDoc temp = new WorkflowDoc
+                {
+                    WORKFLOW_DOC_ID = data[0].WORKFLOW_DOC_ID,
+                    DOCUMENT_LEVEL = data[0].DOCUMENT_LEVEL,
+                    WORKFLOW_NAME = data[0].WORKFLOW_NAME,
+                    CATEGORY_IDS = data[0].CATEGORY_IDS,
+                };
 
                 if (temp.WORKFLOW_DOC_ID != null)
                 {
-                    // Edit: kunci alur dan statusnya diambil dari data tersimpan, bukan
-                    // dari kiriman browser, supaya alur nonaktif tetap nonaktif.
+                    // Edit: level and active state come from the saved workflow, not from the browser.
                     WorkflowDoc existing = workflowDocRepo.GetByCode(new WorkflowDoc { WORKFLOW_DOC_ID = temp.WORKFLOW_DOC_ID }, db).FirstOrDefault();
                     if (existing == null)
                     {
@@ -138,8 +136,6 @@ namespace DMS.Controllers
                         return Json(new { status = false, message = "Workflow not found. It may have been deleted - refresh the page." });
                     }
                     temp.DOCUMENT_LEVEL = existing.DOCUMENT_LEVEL;
-                    temp.CREATOR_LEVEL  = existing.CREATOR_LEVEL;
-                    temp.DOCUMENT_ID    = existing.DOCUMENT_ID;
                     temp.IS_ACTIVE      = existing.IS_ACTIVE;
 
                     DBResult deleted = workflowDocRepo.Delete(temp, GetLoginUsername(), db);
@@ -156,12 +152,19 @@ namespace DMS.Controllers
                     transaction.Rollback();
                     return Json(resultHeader);
                 }
+                int id = resultHeader.returnId;
+
+                var rows = new List<WorkflowDoc> { new WorkflowDoc { WORKFLOW_DOC_ID = id, WORKFLOW_SEQ = 1, IS_CREATOR = true, LABEL = "Dibuat Oleh" } };
+                int seq = 2;
+                foreach (var step in steps.OrderBy(w => w.WORKFLOW_SEQ ?? int.MaxValue))
+                {
+                    rows.Add(new WorkflowDoc { WORKFLOW_DOC_ID = id, WORKFLOW_SEQ = seq++, POSITION_ID = step.POSITION_ID, LABEL = step.LABEL, IS_MANDATORY = step.IS_MANDATORY });
+                }
 
                 DBResult result = resultHeader;
-                foreach (var workflow in data.OrderBy(w => w.WORKFLOW_SEQ))
+                foreach (var row in rows)
                 {
-                    workflow.WORKFLOW_DOC_ID = resultHeader.returnId;
-                    result = workflowDocRepo.InsertDetail(workflow, GetLoginUsername(), db);
+                    result = workflowDocRepo.InsertDetail(row, GetLoginUsername(), db);
                     if (!result.status)
                     {
                         transaction.Rollback();
@@ -169,8 +172,16 @@ namespace DMS.Controllers
                     }
                 }
 
+                // the form shows which categories move from another workflow and asks first
+                result = workflowDocRepo.SetCategories(id, temp.CATEGORY_IDS, GetLoginUsername(), db, move: true);
+                if (!result.status)
+                {
+                    transaction.Rollback();
+                    return Json(result);
+                }
+
                 transaction.Commit();
-                return Json(result);
+                return Json(new { status = true, message = "Workflow saved.", id });
             }
             catch (Exception ex)
             {
@@ -179,19 +190,21 @@ namespace DMS.Controllers
             }
         }
 
-        /// <summary>Dropdown "Creator Level": satu pilihan per POSITION_LEVEL, berisi semua jabatan di level itu.</summary>
-        public JsonResult GetCreatorLevels(string q, string pageLimit, string page)
+        /// <summary>
+        /// Active positions with their level, for the step list and the Simulation panel of the form
+        /// (2026-12-14): the panel applies the same rules as fn_WorkflowDoc_Steps in the browser.
+        /// </summary>
+        public JsonResult GetPositions()
         {
+            if (GetLoginUsername() == null) return Json(new { status = false, message = "Session expired. Please log in again." });
             try
             {
                 var list = positionMasterRepo.Search(new PositionMaster(), db, null, null)
-                    .Where(p => p.POSITION_LEVEL != null)
-                    .GroupBy(p => p.POSITION_LEVEL.Value)
-                    .OrderBy(g => g.Key)
-                    .Select(g => new Select2 { id = g.Key.ToString(), text = "Level " + g.Key + " - " + string.Join(", ", g.Select(p => p.POSITION_NAME)) })
-                    .Where(s => string.IsNullOrWhiteSpace(q) || s.text.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    .Where(p => p.POSITION_ID != null && p.DELETE_FLAG != 1)
+                    .OrderBy(p => p.POSITION_LEVEL ?? int.MaxValue).ThenBy(p => p.POSITION_ID)
+                    .Select(p => new { id = p.POSITION_ID, name = p.POSITION_NAME, level = p.POSITION_LEVEL })
                     .ToList();
-                return Json(new { status = true, items = Page(list, pageLimit, page) });
+                return Json(new { status = true, data = list });
             }
             catch (Exception ex)
             {
@@ -207,12 +220,32 @@ namespace DMS.Controllers
             return list.Skip((number - 1) * size).Take(size).ToList();
         }
 
-        string CreatorLevelText(int level)
+        /// <summary>
+        /// The categories of a level for the checkbox list of the form (2026-12-14), with the active
+        /// workflow that already serves each one (USED_BY; the edited workflow itself not counted) -
+        /// a category has one active workflow, so those are shown but cannot be ticked here.
+        /// </summary>
+        public JsonResult GetLevelCategories(int level, int? workflowId)
         {
-            var names = positionMasterRepo.Search(new PositionMaster(), db, null, null)
-                .Where(p => p.POSITION_LEVEL == level)
-                .Select(p => p.POSITION_NAME);
-            return "Level " + level + " - " + string.Join(", ", names);
+            if (GetLoginUsername() == null) return Json(new { status = false, message = "Session expired. Please log in again." });
+            try
+            {
+                var rows = Services.OrgChangeService.Query(db, @"
+                    SELECT M.DOCUMENT_ID, M.DOCUMENT_CODE, M.DOCUMENT_NAME, ISNULL(M.DELETE_FLAG, 0) AS DELETE_FLAG,
+                           (SELECT TOP 1 ISNULL(H.WORKFLOW_NAME, '#' + CAST(H.WORKFLOW_DOC_ID AS VARCHAR))
+                            FROM dbo.TB_M_WORKFLOW_DOC_CATEGORY K
+                            JOIN dbo.TB_M_WORKFLOW_DOC_H H ON H.WORKFLOW_DOC_ID = K.WORKFLOW_DOC_ID
+                            WHERE K.DOCUMENT_ID = M.DOCUMENT_ID AND H.IS_ACTIVE = 1 AND H.CREATOR_LEVEL IS NULL
+                            AND (@W IS NULL OR H.WORKFLOW_DOC_ID <> @W)) AS USED_BY
+                    FROM dbo.TB_M_DOCUMENT M
+                    WHERE M.[LEVEL] = @L AND ISNULL(M.DELETE_FLAG, 0) <> 2
+                    ORDER BY M.DOCUMENT_CODE", ("@L", level), ("@W", (object)workflowId ?? DBNull.Value));
+                return Json(new { status = true, data = rows });
+            }
+            catch (Exception ex)
+            {
+                return Json(new { status = false, message = ex.Message });
+            }
         }
 
         /// <summary>Dropdown "Document Category" (opsional) - kategori di Document Level terpilih.</summary>
@@ -306,13 +339,14 @@ namespace DMS.Controllers
         {
             warning = false;
             var lines = new List<string>();
-            string creator = "creator level " + w.CREATOR_LEVEL + " (" + w.CREATOR_USERS + " active user(s))";
+            string cats = string.IsNullOrEmpty(w.CATEGORY_CODES) ? null : w.CATEGORY_CODES;
+            string served = w.IS_DEFAULT
+                ? "Level " + w.DOCUMENT_LEVEL + " documents without a workflow of their own" + (cats == null ? "" : " (" + cats + ")")
+                : (cats ?? "its categories") + " documents";
 
             if (action == "ACTIVATE")
             {
-                lines.Add(w.IS_CATEGORY_WORKFLOW
-                    ? "New " + w.DOCUMENT_CODE + " documents by " + creator + " will use this workflow."
-                    : "New Level " + w.DOCUMENT_LEVEL + " documents by " + creator + " in categories without their own workflow will use this workflow.");
+                lines.Add("New " + served + " will use this workflow.");
             }
             else if (!w.IS_ACTIVE)
             {
@@ -322,23 +356,16 @@ namespace DMS.Controllers
             }
             else if (action == "EDIT")
             {
-                lines.Add("The changes apply to new documents by " + creator + ".");
+                lines.Add("The changes apply to new " + served + ".");
             }
-            else if (!w.IS_CATEGORY_WORKFLOW)
+            else if (!w.IS_DEFAULT && w.HAS_FALLBACK)
+            {
+                lines.Add("New " + served + " will use the default Level " + w.DOCUMENT_LEVEL + " workflow.");
+            }
+            else if (cats != null)
             {
                 warning = true;
-                lines.Add(char.ToUpper(creator[0]) + creator.Substring(1) + " will have no default workflow for Level " + w.DOCUMENT_LEVEL
-                    + ". New documents that rely on it will be rejected."
-                    + (string.IsNullOrEmpty(w.DEPENDENT_CATEGORIES) ? "" : " Categories affected: " + w.DEPENDENT_CATEGORIES + "."));
-            }
-            else if (w.HAS_DEFAULT_WORKFLOW)
-            {
-                lines.Add("New " + w.DOCUMENT_CODE + " documents by " + creator + " will use the default Level " + w.DOCUMENT_LEVEL + " workflow.");
-            }
-            else
-            {
-                warning = true;
-                lines.Add("New " + w.DOCUMENT_CODE + " documents by " + creator + " will be rejected, because Level " + w.DOCUMENT_LEVEL + " has no default workflow for them.");
+                lines.Add("New " + served + " will be rejected: no other workflow serves them. Add them to another workflow first.");
             }
 
             if (w.IN_PROGRESS_DOCS > 0)

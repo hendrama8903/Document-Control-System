@@ -107,3 +107,6 @@
 .dmf-btn-primary { background: #2450D8; color: #fff; }
 .dmf-btn-primary:hover { background: #1C3FA6; }
 
+
+/* Approval Sheet hint (2026-12-15) */
+.dmf-mode-hint { font-size: 11px; color: #667085; margin-top: 4px; line-height: 1.35; }

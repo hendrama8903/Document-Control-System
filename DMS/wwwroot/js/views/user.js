@@ -717,7 +717,7 @@ function ufInitOrg() {
     gOrgReady = true;
     ufSelect2('ufPosition', userConfig.urls.getPositionNameAndPositionID, '');
     ufSelect2('ufDivision', userConfig.urls.systemValues, 'DIVISION');
-    ufSelect2('ufDivisionMulti', userConfig.urls.systemValues, 'DIVISION', { multiple: true, placeholder: 'Choose one or more divisions' });
+    ufSelect2('ufDivisionMulti', userConfig.urls.systemValues, 'DIVISION', { multiple: true, placeholder: 'All divisions' });
     ufSelect2('ufDepartment', userConfig.urls.departmentMasterGetDepartmentIdAndNameByDivision, function () { return $('#ufDivision').val() || ''; });
     ufSelect2('ufSection', userConfig.urls.sectionMasterGetSectionNameAndSectionIDByDepartment, function () { return $('#ufDepartment').val() || ''; });
     ufSelect2('ufHandled', userConfig.urls.departmentMasterGetDepartmentIdAndNameByDivision, '', { multiple: true, placeholder: '- None -' });
@@ -851,7 +851,7 @@ function ufOrgLoad(username) {
             if (result.mode == 'multiple') {
                 var rows = $.isArray(data) ? data : [data];
                 if (rows.length) ufOrgSet('#ufPosition', rows[0].POSITION_ID, rows[0].POSITION_NAME);
-                rows.forEach(function (r) { ufOrgSet('#ufDivisionMulti', r.DIVISION, r.DIVISION + ' - ' + r.DIVISION_NAME); });
+                rows.forEach(function (r) { if (r.DIVISION) ufOrgSet('#ufDivisionMulti', r.DIVISION, r.DIVISION + ' - ' + r.DIVISION_NAME); });
             } else {
                 ufOrgSet('#ufPosition', data.POSITION_ID, data.POSITION_NAME);
                 ufOrgSet('#ufDivision', data.DIVISION, data.DIVISION + ' - ' + data.DIVISION_NAME);
@@ -899,8 +899,8 @@ function ufValidate(onlyTab) {
     if (ufOrgVisible()) {
         var n = ufOrgNeeds();
         if (!n.position) { if (gScreenMode === 'ADD') bad('position', 'Choose a position.'); }
-        else if (n.multi && !($('#ufDivisionMulti').val() || []).length) bad('divisions', 'Choose at least one division.');
-        else {
+        // Executive Officer: divisions optional, none = all divisions (2026-12-15)
+        else if (!n.multi) {
             if (n.division && !$('#ufDivision').val()) bad('division', 'Choose a division.');
             if (n.department && !$('#ufDepartment').val()) bad('department', 'Choose a department.');
             if (n.section && !$('#ufSection').val()) bad('section', 'Choose a section.');

@@ -161,3 +161,67 @@ border-bottom: 1px solid #E3E8EE !important;
 #modalAddEdit .wfd-table-card .dataTables_scrollBody { overflow: visible !important; }
 #detailgrid tbody td.dataTables_empty { padding: 22px 10px !important; color: #98A2B3; font-size: 12px; text-align: center; background: #fff; }
 .wfd-footer { background: #fff; }
+
+/* ---- Simplified form (2026-12-14): one header row, step list with the creator first ---- */
+#modalAddEdit .modal-dialog { width: 860px; }
+.wfd-head-card { padding: 12px 14px 4px !important; }
+.wfd-head-row { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 10px; align-items: start; }
+.wfd-head-row .form-group { margin-bottom: 8px; }
+.wfd-head-row .form-control { height: 34px; }
+
+/* categories: every category of the level as a checkbox tile (2026-12-14) */
+.wfd-f-cats { margin-bottom: 10px !important; }
+.wfd-cat-count { font-weight: 500; color: #667085; margin-left: 4px; font-size: 11.5px; }
+.wfd-cats { display: flex; flex-wrap: wrap; gap: 6px; }
+.wfd-cat {
+    display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 5px 10px 5px 8px;
+    background: #fff; border: 1px solid #D0D5DD; border-radius: 7px; cursor: pointer; font-weight: 400 !important;
+}
+.wfd-cat:hover { border-color: #9DB5F0; }
+.wfd-cat.is-checked { border-color: #2450D8; background: #EFF4FF; }
+.wfd-cat input { margin: 0; }
+.wfd-cat-code { font-weight: 700; font-size: 12px; color: #1D2939; }
+.wfd-cat.is-checked .wfd-cat-code { color: #1C3FA6; }
+.wfd-cat-link { font-size: 10px; color: #98A2B3; }
+.wfd-cat.is-inactive .wfd-cat-code { color: #98A2B3; text-decoration: line-through; }
+#wfdCatLegend { margin-top: 5px; }
+#wfdCatLegend i { color: #98A2B3; margin-right: 2px; }
+.wfd-cats-empty { padding: 10px; text-align: center; color: #98A2B3; font-size: 12px; background: #fff; border: 1px dashed #E3E8EE; border-radius: 7px; grid-column: 1 / -1; }
+
+.wfd-steps-card { padding: 8px 10px 10px !important; }
+.wfd-steps { list-style: none; margin: 0 0 8px; padding: 0; }
+.wfd-step {
+    display: grid; grid-template-columns: 18px 26px minmax(0, 1fr) 150px 96px 26px;
+    align-items: center; gap: 8px; background: #fff; border: 1px solid #E3E8EE; border-radius: 8px;
+    padding: 5px 8px; margin-bottom: 5px; min-height: 42px;
+}
+.wfd-step:hover { border-color: #C7D9F7; }
+.wfd-step-creator { background: #F4F8FF; border-style: dashed; }
+.wfd-step-creator .wfd-step-label { padding-left: 8px; font-weight: 600; color: #344054; }
+.wfd-step .wfd-level-badge { width: 24px; height: 24px; font-size: 11.5px; }
+.wfd-step-main b { display: block; font-size: 12.5px; color: #1D2939; line-height: 1.3; }
+.wfd-step-main span { display: block; font-size: 10.5px; color: #98A2B3; line-height: 1.3; }
+.wfd-step-label { font-size: 12px; color: #475467; padding-left: 2px; }
+.wfd-step-label select { height: 28px; padding: 2px 6px; font-size: 12px; border-radius: 6px; }
+.wfd-step-mand { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600 !important; color: #475467; margin: 0; cursor: pointer; }
+.wfd-step-mand input { margin: 0; }
+.wfd-step-act { text-align: right; }
+.wfd-step-act .wfd-row-btn { margin: 0; }
+.wfd-step-empty { padding: 12px; text-align: center; color: #98A2B3; font-size: 12px; background: #fff; border: 1px dashed #E3E8EE; border-radius: 8px; margin-bottom: 5px; }
+.wfd-drag-off { cursor: default; color: #98A2B3; }
+.wfd-drag-off:hover { color: #98A2B3; }
+.wfd-step.wfd-dragging { opacity: .45; }
+.wfd-step.wfd-drop-above { box-shadow: inset 0 2px 0 #2450D8; }
+.wfd-step.wfd-drop-below { box-shadow: inset 0 -2px 0 #2450D8; }
+.wfd-add-row { display: flex; gap: 8px; align-items: center; }
+.wfd-add-row .wfd-add-position { flex: 1; min-width: 0; }
+.wfd-add-row .wfd-btn { height: 34px; white-space: nowrap; }
+.wfd-rule { margin-top: 8px; color: #667085; }
+.wfd-rule i { color: #2450D8; margin-right: 3px; }
+#modalAddEdit .wfd-body { padding: 14px 18px 6px; }
+@media (max-width: 760px) {
+    .wfd-head-row { grid-template-columns: minmax(0, 1fr) 110px; }
+    .wfd-step { grid-template-columns: 18px 26px minmax(0, 1fr) 26px; }
+    .wfd-step-label, .wfd-step-mand { grid-column: 3 / 4; }
+    .wfd-step-act { grid-row: 1; grid-column: 4; }
+}

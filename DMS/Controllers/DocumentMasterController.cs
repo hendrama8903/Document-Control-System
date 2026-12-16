@@ -90,7 +90,8 @@ namespace DMS.Controllers
             try
             {
                 DocumentMaster result = documentMasterRepo.GetByKey(data, db);
-                return Json(new { status = true, data = result });
+                // Approval Sheet (2026-12-15): not a property of DocumentMaster, see ApprovalSheetModeService
+                return Json(new { status = true, data = result, approvalSheetMode = ApprovalSheetModeService.Get(db, result?.DOCUMENT_ID) });
             }
             catch (Exception ex)
             {
@@ -155,6 +156,31 @@ namespace DMS.Controllers
 
             try
             {
+                // Approval Sheet (2026-12-15): "Separate sheet" needs a template with its own approval sheet
+                string approvalSheetMode = ApprovalSheetModeService.Normalize(Request.Form["APPROVAL_SHEET_MODE"].FirstOrDefault());
+                if (approvalSheetMode == ApprovalSheetModeService.Sheet)
+                {
+                    string ownSheet;
+                    if (Request.Form.Files.Count > 0)
+                    {
+                        try
+                        {
+                            using var chosen = LoadWorkbook(Request.Form.Files[0]);
+                            ownSheet = TemplateAutoMarkService.ApprovalSheetName(chosen);
+                        }
+                        catch { ownSheet = null; }
+                    }
+                    else
+                    {
+                        ownSheet = TemplateAutoMarkService.ApprovalSheetName(FindSavedTemplate((data.DOCUMENT_CODE ?? "").Trim()));
+                    }
+                    if (ownSheet == null)
+                    {
+                        return Json(new { status = false, message = "Approval Sheet \"Separate sheet from template\" needs a signing template with its own approval sheet "
+                            + "(a sheet other than the first, holding the DCS_SIGN_ boxes, e.g. LEMBAR PENGESAHAN). Upload such a template, or choose \"Signature boxes in the form\"." });
+                    }
+                }
+
                 if (Request.Form.Files.Count > 0)
                 {
                     // Upload di form ini sekarang langsung jadi file master template
@@ -179,7 +205,7 @@ namespace DMS.Controllers
 
                     // Pemeriksaan penanda pengesahan (DCS_) - error menolak simpan, peringatan
                     // tidak (lihat CheckTemplate untuk cek langsung saat file dipilih di form).
-                    TemplateMarkerService.Report report = AnalyzeTemplateFile(file, data.DOCUMENT_ID, data.LEVEL);
+                    TemplateMarkerService.Report report = AnalyzeTemplateFile(file, data.DOCUMENT_ID, data.LEVEL, approvalSheetMode);
                     if (!report.IsValid)
                     {
                         return Json(new { status = false, message = "Template tidak bisa disimpan: " + string.Join(" ", report.Errors) });
@@ -221,6 +247,12 @@ namespace DMS.Controllers
                     result = documentMasterRepo.Update(data, GetLoginUsername(), db);
                 }
 
+                if (result != null && result.status && approvalSheetMode != null)
+                {
+                    int? id = data.DOCUMENT_ID ?? ApprovalSheetModeService.IdOfCode(db, (data.DOCUMENT_CODE ?? "").Trim());
+                    if (id != null) ApprovalSheetModeService.Set(db, id.Value, approvalSheetMode, GetLoginUsername());
+                }
+
                 return Json(result);
             }
             catch (Exception ex)
@@ -250,11 +282,15 @@ namespace DMS.Controllers
 
         // Template tanpa penanda DCS_ ditolak. Pengecualian hanya SPR: boleh tanpa penanda
         // asal konfigurasi baris/kolom lama (TB_M_EXCEL_TEMPLATE) ada.
-        private TemplateMarkerService.Report AnalyzeTemplateFile(IFormFile file, int? documentId, int? level)
-            => AnalyzeTemplate(() => LoadWorkbook(file), documentId, level);
+        private TemplateMarkerService.Report AnalyzeTemplateFile(IFormFile file, int? documentId, int? level, string approvalSheetMode = null)
+            => AnalyzeTemplate(() => LoadWorkbook(file), documentId, level, approvalSheetMode);
 
-        private TemplateMarkerService.Report AnalyzeTemplate(Func<DevExpress.Spreadsheet.Workbook> load, int? documentId, int? level)
+        private TemplateMarkerService.Report AnalyzeTemplate(Func<DevExpress.Spreadsheet.Workbook> load, int? documentId, int? level, string approvalSheetMode = null)
         {
+            // Approval Sheet = No signature (2026-12-15): the mode chosen in the form, else the saved one
+            bool unsigned = (approvalSheetMode ?? (documentId != null ? ApprovalSheetModeService.Get(db, documentId) : null)
+                             ?? (level == DocumentMaintenanceController.UnsignedLevel ? ApprovalSheetModeService.None : ApprovalSheetModeService.Form))
+                            == ApprovalSheetModeService.None;
             TemplateMarkerService.Report report;
             try
             {
@@ -274,7 +310,7 @@ namespace DMS.Controllers
             // yang masih memakai tata letak khusus + konfigurasi baris/kolom lama.
             // Level 4 (Checksheet / Form) dicetak apa adanya tanpa tanda tangan, jadi tidak
             // butuh penanda (keputusan Hendra 2026-11-09).
-            if (!report.HasMarkers && level == DocumentMaintenanceController.UnsignedLevel)
+            if (!report.HasMarkers && unsigned)
             {
                 return report;
             }
@@ -430,7 +466,14 @@ namespace DMS.Controllers
                     // a document file without markers chosen in New Document: previewed with the
                     // markers Save would add from its category template (2026-12-10)
                     if (documentId != null && Request.HasFormContentType && Request.Form.Files.Count > 0 && !TemplateMarkerService.HasMarkers(workbook))
-                        TemplateAutoMarkService.Apply(workbook, TemplateAutoMarkService.CategoryTemplatePath(db, Environment.WebRootPath, documentId));
+                    {
+                        string templatePath = TemplateAutoMarkService.CategoryTemplatePath(db, Environment.WebRootPath, documentId);
+                        // Approval Sheet = Separate sheet (2026-12-15): previewed with the template's
+                        // approval sheet, as it is printed
+                        bool systemSheet = ApprovalSheetModeService.Get(db, documentId) == ApprovalSheetModeService.Sheet;
+                        TemplateAutoMarkService.Apply(workbook, templatePath, systemSheet);
+                        if (systemSheet) TemplateAutoMarkService.InsertApprovalSheet(workbook, templatePath);
+                    }
 
                     if (!TemplateMarkerService.HasMarkers(workbook))
                         return BadRequest("Template belum berpenanda DCS_, preview hanya tersedia untuk template berpenanda.");

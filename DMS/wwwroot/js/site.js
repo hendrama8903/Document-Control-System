@@ -129,6 +129,30 @@ function setDataSelect2WithParam(thisId, urlContent, title, param) {
     });
 };
 
+// Document level dropdown (2026-12-14): the number only (1, 2, 3, 4), without its description
+// from System Master LEVEL_CODE. Used by Document Category, Workflow and Document Maintenance.
+function setLevelSelect2(thisId, urlContent, title) {
+    $("#" + thisId).select2({
+        allowClear: true,
+        placeholder: title,
+        minimumResultsForSearch: Infinity,
+        ajax: {
+            url: urlContent,
+            dataType: 'json',
+            data: function () {
+                return { q: "", pageLimit: 50, page: 1, param: "LEVEL_CODE" };
+            },
+            processResults: function (data) {
+                var items = $.map((data && data.items) || [], function (item) {
+                    return { id: String(item.id), text: String(item.id) };
+                });
+                items.sort(function (a, b) { return a.id.localeCompare(b.id, undefined, { numeric: true }); });
+                return { results: items, pagination: { more: false } };
+            }
+        }
+    });
+}
+
 function setDataSelect2WithParamByClass(thisClass, urlContent, title, param) {
     $("." + thisClass).select2({
         allowClear: true,

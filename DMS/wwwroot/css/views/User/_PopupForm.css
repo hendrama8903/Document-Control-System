@@ -199,3 +199,6 @@
 #modalAddEdit .uf-signin-head { flex-wrap: wrap; }
 #modalAddEdit .uf-signin-head .uf-seg { margin-left: auto; width: 320px; max-width: 100%; }
 #modalAddEdit .uf-signin-head .uf-seg button { font-size: 12px; height: 28px; }
+
+/* Executive Officer: divisions optional, empty = all divisions (2026-12-15) */
+.uf-hint-eo { font-size: 11.5px; color: #667085; margin-top: 4px; }

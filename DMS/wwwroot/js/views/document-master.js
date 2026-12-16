@@ -103,7 +103,7 @@ $(document).ready(function () {
             },
             { dataField: "DOCUMENT_CODE", caption: "Document Code", fixed: true, fixedPosition: "left" },
             { dataField: "DOCUMENT_NAME", caption: "Document Name" },
-            { dataField: "LEVEL_VAL", caption: "Level", alignment: "center" },
+            { dataField: "LEVEL", caption: "Level", alignment: "center" },
             {
                 dataField: "DELETE_FLAG",
                 caption: "Status",
@@ -130,6 +130,12 @@ $(document).ready(function () {
                     var value = options.data.REVIEW_CYCLE_MONTHS;
                     container.text(value ? value + " months" : "-");
                 }
+            },
+            {
+                // where the signatures are printed (2026-12-15, ApprovalSheetModeService)
+                dataField: "APPROVAL_SHEET_MODE",
+                caption: "Approval Sheet",
+                calculateCellValue: function (row) { return dmApprovalSheetLabel(dmApprovalSheetMode(row.APPROVAL_SHEET_MODE, row.LEVEL)); }
             },
             {
                 dataField: "DOCUMENT_CODE",
@@ -240,7 +246,8 @@ var gScreenMode = null;
 var gDocumentId = null;
 
 $(document).ready(function() {
-    setDataSelect2WithParam("addEditLevel", documentMasterConfig.urls.systemValues, "- Choose -", "LEVEL_CODE");
+    // Level shows the number only (1, 2, 3, 4), without its description (Hendra 2026-12-14)
+    setLevelSelect2("addEditLevel", documentMasterConfig.urls.systemValues, "- Choose -");
 
     $("#btn_add").on("click", function() {
         onAddPrepare();
@@ -276,6 +283,8 @@ function onAddPrepare() {
     $('#addEditDocumentName').val("");
     $('#addEditLevel').val("").trigger("change");
     $('#addEditReviewCycleMonths').val("");
+    $('#addEditApprovalSheetMode').val("FORM");
+    dmApprovalSheetHint();
 
     $('#addEditDocumentCode').prop('disabled', false);
     $('#addEditDocumentName').prop('disabled', false);
@@ -313,8 +322,11 @@ function onEditPrepare() {
                 $('#modal-title').html("Edit Document Category");
                 $('#addEditDocumentCode').val(data.DOCUMENT_CODE);
                 $('#addEditDocumentName').val(data.DOCUMENT_NAME);
-                $('#addEditLevel').select2("trigger", "select", { data: { id: data.LEVEL, text: data.LEVEL_VAL } });
+                if (data.LEVEL != null) $('#addEditLevel').select2("trigger", "select", { data: { id: String(data.LEVEL), text: String(data.LEVEL) } });
+                else $('#addEditLevel').val(null).trigger("change");
                 $('#addEditReviewCycleMonths').val(data.REVIEW_CYCLE_MONTHS);
+                $('#addEditApprovalSheetMode').val(dmApprovalSheetMode(result.approvalSheetMode, data.LEVEL));
+                dmApprovalSheetHint();
 
                 resetUploadBox();
                 var existingTemplate = gTemplateInfo[data.DOCUMENT_CODE];
@@ -533,6 +545,7 @@ function addEditData() {
 
     var reviewCycleMonths = $('#addEditReviewCycleMonths').val();
     data.append("REVIEW_CYCLE_MONTHS", reviewCycleMonths == "" ? "" : reviewCycleMonths);
+    data.append("APPROVAL_SHEET_MODE", $('#addEditApprovalSheetMode').val() || "");
 
     var files = $('#attachmentPath')[0].files;
     if (files.length > 0) {
@@ -651,3 +664,32 @@ function deleteAttachment() {
         }
     });
 }
+
+// ---------- Approval Sheet (2026-12-15, Services/ApprovalSheetModeService) ----------
+// not set = No signature for Level 4, else Signature boxes in the form
+function dmApprovalSheetMode(mode, level) {
+    mode = String(mode || "").toUpperCase();
+    if (mode === "SHEET" || mode === "FORM" || mode === "NONE") return mode;
+    return String(level) === "4" ? "NONE" : "FORM";
+}
+
+function dmApprovalSheetLabel(mode) {
+    return mode === "SHEET" ? "Separate sheet from template" : mode === "NONE" ? "No signature" : "Signature boxes in the form";
+}
+
+function dmApprovalSheetHint() {
+    var mode = $('#addEditApprovalSheetMode').val();
+    $('#addEditApprovalSheetHint').text(
+        mode === "SHEET" ? "The approval sheet of this category's template is printed in every document; the one in the uploaded file is not used. The template needs its own approval sheet."
+        : mode === "NONE" ? "Approved without signatures; the file is printed as it is."
+        : "The signature boxes are part of the form; DCS finds them in the uploaded file.");
+}
+
+$(document).on('change', '#addEditApprovalSheetMode', dmApprovalSheetHint);
+// a new Level 4 category is unsigned by default
+$(document).on('change', '#addEditLevel', function () {
+    if (gScreenMode === 'ADD') {
+        $('#addEditApprovalSheetMode').val(String($(this).val()) === "4" ? "NONE" : "FORM");
+        dmApprovalSheetHint();
+    }
+});

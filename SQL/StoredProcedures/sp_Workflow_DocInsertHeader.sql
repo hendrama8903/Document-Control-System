@@ -2,59 +2,51 @@ SET ANSI_NULLS ON
 GO
 SET QUOTED_IDENTIFIER ON
 GO
--- 2026-11-06: @DOCUMENT_ID (opsional) = alur khusus Document Category; NULL =
--- alur default level. Kombinasi (level, level pembuat, kategori) tidak boleh
--- dobel - dulu cek duplikat di-comment, sehingga dua alur untuk kombinasi yang
--- sama bisa tersimpan dan sp_WorkflowDoc_Create memilih salah satunya acak.
--- 2026-11-07: @IS_ACTIVE; larangan dobel hanya berlaku antar alur aktif. Mengedit
--- alur nonaktif menyimpan ulang dengan @IS_ACTIVE = 0.
+-- 2026-11-06: @DOCUMENT_ID (opsional) = alur khusus Document Category.
+-- 2026-11-07: @IS_ACTIVE.
+-- 2026-12-14 (WorkflowSimplify_Migration_20261214.sql): no creator level any more - one workflow
+-- for every creator, step 1 is the creator. A workflow has a name and serves the categories saved
+-- with sp_Workflow_DocSetCategories (none = the default of its level); that SP also checks that a
+-- category / level default has one active workflow only. @CREATOR_LEVEL and @DOCUMENT_ID are
+-- accepted but ignored, so an old caller does not fail.
 CREATE OR ALTER PROCEDURE [dbo].[sp_Workflow_DocInsertHeader]
-  @DOCUMENT_LEVEL 	INT,
-	@CREATOR_LEVEL 		INT,
-	@LOGIN_USER 			VARCHAR(255),
-	@RETURN_MSG 			VARCHAR(MAX) OUTPUT,
+	@DOCUMENT_LEVEL		INT,
+	@CREATOR_LEVEL 		INT = NULL,
+	@LOGIN_USER				VARCHAR(255),
+	@RETURN_MSG				VARCHAR(MAX) OUTPUT,
 	@RETURN_ID				INT OUTPUT,
 	@DOCUMENT_ID			INT = NULL,
-	@IS_ACTIVE				BIT = 1
+	@IS_ACTIVE				BIT = 1,
+	@WORKFLOW_NAME		VARCHAR(100) = NULL
 AS
 BEGIN TRY
-
 	DECLARE @PROCESS_ID BIGINT,
 					@LOCATION VARCHAR(255) = 'sp_Workflow_DocInsertHeader';
 
 	EXEC sp_StartLog @PROCESS_ID OUTPUT, 'Workflow Document Header', 'Insert', @LOCATION, @LOGIN_USER
 
-	IF @DOCUMENT_LEVEL IS NULL OR LEN(@DOCUMENT_LEVEL) < 1
+	SET @RETURN_ID = 0;
+	SET @WORKFLOW_NAME = NULLIF(LTRIM(RTRIM(@WORKFLOW_NAME)), '');
+
+	IF @DOCUMENT_LEVEL IS NULL
 	BEGIN
-		SET @RETURN_MSG = 'ERROR: Document Level should not be null';
+		SET @RETURN_MSG = 'ERROR: Document Level should not be empty.';
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
 		RETURN 0;
 	END
 
-	IF @CREATOR_LEVEL IS NULL OR LEN(@CREATOR_LEVEL) < 1
+	IF @WORKFLOW_NAME IS NULL
 	BEGIN
-		SET @RETURN_MSG = 'ERROR: Creator Level should not be null';
+		SET @RETURN_MSG = 'ERROR: Workflow Name should not be empty.';
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
-		SET @RETURN_ID = 0;
 		RETURN 0;
 	END
 
-	IF @DOCUMENT_ID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM [dbo].[TB_M_DOCUMENT] WHERE DOCUMENT_ID = @DOCUMENT_ID AND [LEVEL] = @DOCUMENT_LEVEL)
+	IF EXISTS (SELECT 1 FROM [dbo].[TB_M_WORKFLOW_DOC_H]
+	           WHERE CREATOR_LEVEL IS NULL AND IS_ACTIVE = 1 AND WORKFLOW_NAME = @WORKFLOW_NAME AND @IS_ACTIVE = 1)
 	BEGIN
-		SET @RETURN_MSG = 'ERROR: Document Category does not belong to Document Level ' + CAST(@DOCUMENT_LEVEL AS VARCHAR) + '.';
+		SET @RETURN_MSG = 'ERROR: An active workflow named "' + @WORKFLOW_NAME + '" already exists. Use another name.';
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
-		SET @RETURN_ID = 0;
-		RETURN 0;
-	END
-
-	IF @IS_ACTIVE = 1 AND EXISTS (SELECT TOP 1 1 FROM [dbo].[TB_M_WORKFLOW_DOC_H]
-		WHERE IS_ACTIVE = 1 AND DOCUMENT_LEVEL = @DOCUMENT_LEVEL AND CREATOR_LEVEL = @CREATOR_LEVEL
-		AND ISNULL(DOCUMENT_ID, 0) = ISNULL(@DOCUMENT_ID, 0))
-	BEGIN
-		SET @RETURN_MSG = 'ERROR: An active workflow already exists for this Document Level and Creator Level'
-			+ CASE WHEN @DOCUMENT_ID IS NULL THEN '' ELSE ' for this Document Category' END + '. Edit it, or deactivate it first.';
-		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
-		SET @RETURN_ID = 0;
 		RETURN 0;
 	END
 
@@ -62,6 +54,7 @@ BEGIN TRY
 		DOCUMENT_LEVEL,
 		CREATOR_LEVEL,
 		DOCUMENT_ID,
+		WORKFLOW_NAME,
 		IS_ACTIVE,
 		CREATED_DT,
 		CREATED_BY,
@@ -69,27 +62,20 @@ BEGIN TRY
 		CHANGED_BY
 	) VALUES (
 		@DOCUMENT_LEVEL,
-		@CREATOR_LEVEL,
-		@DOCUMENT_ID,
-		@IS_ACTIVE,
+		NULL,
+		NULL,
+		@WORKFLOW_NAME,
+		ISNULL(@IS_ACTIVE, 1),
 		GETDATE(),
 		@LOGIN_USER,
 		GETDATE(),
 		@LOGIN_USER
 	)
 
-	IF @@ROWCOUNT > 0
-	BEGIN
-		DECLARE @workflowId INT;
-		SET @workflowId = SCOPE_IDENTITY();
-
-		SET @RETURN_ID = @workflowId;
-	END
-
+	SET @RETURN_ID = SCOPE_IDENTITY();
 	SET @RETURN_MSG = 'Successfully Save Data'
 	EXEC sp_WriteLog @PROCESS_ID, '2', 'INF', @RETURN_MSG, @LOCATION, @LOGIN_USER
 	RETURN 1;
-
 END TRY
 BEGIN CATCH
 	SET @RETURN_MSG = 'ERROR: ' + ERROR_PROCEDURE() +': '+ ERROR_MESSAGE() + ', at line = ' +  CAST(ERROR_LINE() AS VARCHAR);

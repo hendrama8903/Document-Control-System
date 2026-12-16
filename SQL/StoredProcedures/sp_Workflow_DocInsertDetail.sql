@@ -2,44 +2,45 @@ SET ANSI_NULLS ON
 GO
 SET QUOTED_IDENTIFIER ON
 GO
--- LABEL diisi nama jabatan (lihat SQL/Fix_WorkflowDocInsertDetail_Label.sql -
--- file ini dulu belum ikut ter-update).
--- 2026-11-06: @IS_MANDATORY (opsional, default 0) - langkah wajib, lihat
--- sp_WorkflowDoc_Create. @LABEL (opsional): label langkah ("Dibuat Oleh", dst.)
--- dipertahankan saat alur disimpan ulang lewat menu; kosong = nama jabatan.
+-- LABEL diisi nama jabatan (lihat SQL/Fix_WorkflowDocInsertDetail_Label.sql).
+-- 2026-11-06: @IS_MANDATORY, @LABEL.
+-- 2026-12-14: @IS_CREATOR - the creator's step ("Dibuat Oleh"), no position; filled by the
+-- document creator (fn_WorkflowDoc_Steps). WorkflowSimplify_Migration_20261214.sql.
 CREATE OR ALTER PROCEDURE [dbo].[sp_Workflow_DocInsertDetail]
-	@WORKFLOW_DOC_ID		INT,
-	@WORKFLOW_SEQ 			INT,
-	@POSITION_ID 			  INT,
-	@LOGIN_USER 				VARCHAR(255),
-	@RETURN_MSG 				VARCHAR(MAX) OUTPUT,
-	@IS_MANDATORY				BIT = 0,
-	@LABEL							VARCHAR(255) = NULL
+	@WORKFLOW_DOC_ID 	INT,
+	@WORKFLOW_SEQ 		INT,
+	@POSITION_ID		 	INT,
+	@LOGIN_USER				VARCHAR(255),
+	@RETURN_MSG				VARCHAR(MAX) OUTPUT,
+	@IS_MANDATORY			BIT = 0,
+	@LABEL						VARCHAR(255) = NULL,
+	@IS_CREATOR				BIT = 0
 AS
 BEGIN TRY
-
 	DECLARE @PROCESS_ID BIGINT,
 					@LOCATION VARCHAR(255) = 'sp_Workflow_DocInsertDetail';
 
 	EXEC sp_StartLog @PROCESS_ID OUTPUT, 'Workflow Document Detail', 'Insert', @LOCATION, @LOGIN_USER
 
-	IF @WORKFLOW_DOC_ID IS NULL OR LEN(@WORKFLOW_DOC_ID) < 1
+	SET @IS_CREATOR = ISNULL(@IS_CREATOR, 0);
+
+	IF @WORKFLOW_DOC_ID IS NULL
 	BEGIN
 		SET @RETURN_MSG = 'ERROR: Workflow Doc ID should not be null';
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
 		RETURN 0;
 	END
 
-	IF @WORKFLOW_SEQ IS NULL OR LEN(@WORKFLOW_SEQ) < 1
+	IF @WORKFLOW_SEQ IS NULL
 	BEGIN
 		SET @RETURN_MSG = 'ERROR: Sequence should not be null';
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
 		RETURN 0;
 	END
 
-	IF @POSITION_ID IS NULL OR LEN(@POSITION_ID) < 1
+	IF @IS_CREATOR = 0 AND NOT EXISTS (SELECT 1 FROM TB_M_POSITION WHERE POSITION_ID = @POSITION_ID AND ISNULL(DELETE_FLAG, 0) = 0)
 	BEGIN
-		SET @RETURN_MSG = 'ERROR: Position Id should not be null';
+		SET @RETURN_MSG = 'ERROR: Choose an active position for every approval step.';
 		EXEC sp_WriteLog @PROCESS_ID, '3', 'ERR', @RETURN_MSG, @LOCATION, @LOGIN_USER
 		RETURN 0;
 	END
@@ -50,6 +51,7 @@ BEGIN TRY
 		POSITION_ID,
 		LABEL,
 		IS_MANDATORY,
+		IS_CREATOR,
 		CREATED_DT,
 		CREATED_BY,
 		CHANGED_DT,
@@ -57,10 +59,13 @@ BEGIN TRY
 	) VALUES (
 		@WORKFLOW_DOC_ID,
 		@WORKFLOW_SEQ,
-		@POSITION_ID,
-		-- default label: the position name
-		ISNULL(NULLIF(LTRIM(RTRIM(@LABEL)), ''), (SELECT POSITION_NAME FROM TB_M_POSITION WHERE POSITION_ID = @POSITION_ID)),
-		ISNULL(@IS_MANDATORY, 0),
+		CASE WHEN @IS_CREATOR = 1 THEN NULL ELSE @POSITION_ID END,
+		-- default label: "Dibuat Oleh" for the creator, else the position name
+		ISNULL(NULLIF(LTRIM(RTRIM(@LABEL)), ''),
+		       CASE WHEN @IS_CREATOR = 1 THEN 'Dibuat Oleh'
+		            ELSE (SELECT POSITION_NAME FROM TB_M_POSITION WHERE POSITION_ID = @POSITION_ID) END),
+		CASE WHEN @IS_CREATOR = 1 THEN 0 ELSE ISNULL(@IS_MANDATORY, 0) END,
+		@IS_CREATOR,
 		GETDATE(),
 		@LOGIN_USER,
 		GETDATE(),
@@ -70,7 +75,6 @@ BEGIN TRY
 	SET @RETURN_MSG = 'Successfully Save Data'
 	EXEC sp_WriteLog @PROCESS_ID, '2', 'INF', @RETURN_MSG, @LOCATION, @LOGIN_USER
 	RETURN 1;
-
 END TRY
 BEGIN CATCH
 	SET @RETURN_MSG = 'ERROR: ' + ERROR_PROCEDURE() +': '+ ERROR_MESSAGE() + ', at line = ' +  CAST(ERROR_LINE() AS VARCHAR);

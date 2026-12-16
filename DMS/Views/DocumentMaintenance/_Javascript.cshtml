@@ -10,6 +10,8 @@
         documentDepartmentCount: @(ViewData["DocumentDepartmentCount"] ?? 0),
         deleteFilePathFlag: "@ViewData["Delete-FilePath"]",
         templateCodes: @Html.Raw(ViewData["TemplateCodes"]),
+        // Document Category with Approval Sheet = No signature (2026-12-15)
+        unsignedCategoryIds: @Html.Raw(ViewData["UnsignedCategoryIds"] ?? "null"),
         sessionPositionId: "@Html.Raw(HttpContextAccessor.HttpContext.Session.GetInt32("POSITION_ID"))",
         sessionDivision: "@Html.Raw(HttpContextAccessor.HttpContext.Session.GetString("DIVISION"))",
         sessionDivisionName: "@Html.Raw(HttpContextAccessor.HttpContext.Session.GetString("DIVISION_NAME"))",

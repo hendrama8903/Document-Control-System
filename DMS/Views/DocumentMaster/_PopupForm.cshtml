@@ -65,6 +65,25 @@
                     </div>
                 </div>
 
+                @* How the approval sheet is printed (2026-12-15, ApprovalSheetModeService) *@
+                <div class="dmf-row">
+                    <div class="dmf-row-left">
+                        <div class="dmf-icon"><i class="fa fa-pencil-square-o"></i></div>
+                        <div>
+                            <div class="dmf-label">Approval Sheet</div>
+                            <div class="dmf-sub">Where the signatures are printed</div>
+                        </div>
+                    </div>
+                    <div class="dmf-row-right">
+                        <select class="form-control" id="addEditApprovalSheetMode">
+                            <option value="FORM">Signature boxes in the form</option>
+                            <option value="SHEET">Separate sheet from template</option>
+                            <option value="NONE">No signature</option>
+                        </select>
+                        <div class="dmf-mode-hint" id="addEditApprovalSheetHint"></div>
+                    </div>
+                </div>
+
                 <div class="dmf-row">
                     <div class="dmf-row-left">
                         <div class="dmf-icon"><i class="fa fa-paperclip"></i></div>

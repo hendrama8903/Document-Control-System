@@ -950,10 +950,6 @@ namespace DMS.Controllers
 
             try
             {
-                if (data.POSITION_ID == 5 && (arrDivision == null || arrDivision.Count == 0))
-                {
-                    return Json(new { status = false, message = "Division Cannot be null" });
-                }
                 DBResult result = SavePosition(data, arrDivision);
 
                 // Departments Handled (PIC), saved with the position (2026-11-17).
@@ -971,7 +967,9 @@ namespace DMS.Controllers
         }
 
         /// <summary>
-        /// Position of a user: one row, or one row per division for an Executive Officer (5).
+        /// Position of a user: one row, or one row per division for an Executive Officer (5) -
+        /// an Executive Officer without divisions is for all divisions: one row, division empty
+        /// (2026-12-15, SQL/ExecutiveOfficerAllDivisions_20261215.sql).
         /// Shared by the Position dialog and New User (2026-11-26). Runs inside the caller's
         /// transaction, if any.
         /// </summary>
@@ -979,12 +977,10 @@ namespace DMS.Controllers
         {
             if (data.POSITION_ID == 5)
             {
-                if (arrDivision == null || arrDivision.Count == 0)
-                {
-                    return new DBResult(false, "Division Cannot be null");
-                }
+                var divisions = (arrDivision ?? new List<string>()).Where(d => !string.IsNullOrWhiteSpace(d)).ToList();
+                if (divisions.Count == 0) divisions.Add(null);   // all divisions
                 DBResult result = userRepo.DeletePosition(data, GetLoginUsername(), db);
-                foreach (string division in arrDivision)
+                foreach (string division in divisions)
                 {
                     data.DIVISION = division;
                     result = userRepo.InsertUpdatePosition(data, GetLoginUsername(), db);

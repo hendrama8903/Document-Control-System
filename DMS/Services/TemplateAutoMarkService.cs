@@ -35,6 +35,8 @@ namespace DMS.Services
             public string Label { get; set; }        // in the Save error (Indonesian)
             public string Card { get; set; }         // in the card in the form (English)
             public string Sheet { get; set; }
+            /// <summary>What the file has where the label should be (2026-12-15), e.g. "Kepala Dept".</summary>
+            public string FileText { get; set; }
         }
 
         public class Result
@@ -46,17 +48,30 @@ namespace DMS.Services
             public List<Gap> Missing { get; } = new List<Gap>();
             public bool Ok => Attempted && Missing.Count == 0 && Placed.Count > 0;
 
+            /// <summary>
+            /// Approval sheet mode SHEET (2026-12-15): the template's approval sheet is printed in place of
+            /// the file's own, so its markers were not looked for in the file (see InsertApprovalSheet).
+            /// </summary>
+            public bool SystemApprovalSheet { get; set; }
+            public string ApprovalSheet { get; set; }
+
             /// <summary>Each missing label once, with the sheets it is missing on (Indonesian, for the Save error).</summary>
             public List<(string Label, List<string> Sheets)> MissingByLabel() => Missing
                 .GroupBy(g => g.Label)
-                .Select(g => (g.Key, g.Where(x => !string.IsNullOrEmpty(x.Sheet)).Select(x => x.Sheet).Distinct().ToList()))
+                .Select(g => (g.Key + FileSays(g, "di file tertulis"), g.Where(x => !string.IsNullOrEmpty(x.Sheet)).Select(x => x.Sheet).Distinct().ToList()))
                 .ToList();
 
             /// <summary>The same in English, for the card in the form.</summary>
             public List<(string Label, List<string> Sheets)> MissingForCard() => Missing
                 .GroupBy(g => g.Card ?? g.Label)
-                .Select(g => (g.Key, g.Where(x => !string.IsNullOrEmpty(x.Sheet)).Select(x => x.Sheet).Distinct().ToList()))
+                .Select(g => (g.Key + FileSays(g, "the file has"), g.Where(x => !string.IsNullOrEmpty(x.Sheet)).Select(x => x.Sheet).Distinct().ToList()))
                 .ToList();
+
+            static string FileSays(IEnumerable<Gap> gaps, string words)
+            {
+                string text = gaps.Select(x => x.FileText).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
+                return text == null ? "" : " - " + words + " \"" + text + "\"";
+            }
 
             /// <summary>What was found, one line per field or signature box, for the card in the form.</summary>
             public List<(string Field, string Label, List<string> Sheets)> PlacedByField() => Placed
@@ -70,11 +85,15 @@ namespace DMS.Services
                 if (!Attempted)
                     return TemplateMarkerService.MissingMarkersMessage;
                 var groups = MissingByLabel();
-                var parts = groups.Take(8).Select(g => g.Label + (g.Sheets.Count == 0 ? "" : " (sheet " + string.Join(", ", g.Sheets) + ")")).ToList();
+                // a few sheets per label: a file with 20 sheets of the same layout made a message of a page
+                var parts = groups.Take(8).Select(g => g.Label + (g.Sheets.Count == 0 ? ""
+                    : " (sheet " + string.Join(", ", g.Sheets.Take(3)) + (g.Sheets.Count > 3 ? " dan " + (g.Sheets.Count - 3) + " sheet lainnya" : "") + ")")).ToList();
                 if (groups.Count > 8) parts.Add("dan " + (groups.Count - 8) + " lainnya");
+                bool fileSays = Missing.Any(g => !string.IsNullOrWhiteSpace(g.FileText));
                 return "File Excel ini belum memiliki penanda pengesahan (DCS_). DCS sudah mencoba memasangnya otomatis dari template "
                     + TemplateName + ", tetapi bagian berikut tidak ditemukan di file: " + string.Join(", ", parts) + ". "
-                    + "Pastikan label dan kotak tanda tangan di file sama dengan template, atau unduh template terbaru dari Template Center, salin isi dokumen ke template tersebut, lalu upload ulang.";
+                    + (fileSays ? "Ubah tulisan di file agar sama dengan template " + TemplateName + ", lalu upload ulang - atau " : "Pastikan label dan kotak tanda tangan di file sama dengan template, atau ")
+                    + "unduh template terbaru dari Template Center, salin isi dokumen ke template tersebut, lalu upload ulang.";
             }
         }
 
@@ -108,7 +127,7 @@ namespace DMS.Services
         /// Finds the template's markers in <paramref name="upload"/> and, when every one of them is
         /// found, adds them to it as sheet-scoped names. The workbook is left untouched otherwise.
         /// </summary>
-        public static Result Apply(Workbook upload, string templatePath)
+        public static Result Apply(Workbook upload, string templatePath, bool systemApprovalSheet = false)
         {
             var result = new Result();
             if (templatePath == null || !File.Exists(templatePath)) return result;
@@ -119,7 +138,12 @@ namespace DMS.Services
 
             result.Attempted = true;
             result.TemplateName = Path.GetFileNameWithoutExtension(templatePath);
-            Plan(upload, template, result);
+            // mode SHEET: the template's approval sheet is printed instead of the file's, so its
+            // signature boxes are not looked for in the file
+            string skip = systemApprovalSheet ? ApprovalSheetName(template) : null;
+            result.SystemApprovalSheet = skip != null;
+            result.ApprovalSheet = skip;
+            Plan(upload, template, result, skip);
 
             if (!result.Ok)
             {
@@ -139,14 +163,14 @@ namespace DMS.Services
         /// An uploaded file run through <see cref="Apply"/>: the result, and the file with the
         /// markers added when every one was found (null otherwise).
         /// </summary>
-        public static (Result Result, byte[] Marked) MarkFile(byte[] original, string extension, string templatePath)
+        public static (Result Result, byte[] Marked) MarkFile(byte[] original, string extension, string templatePath, bool systemApprovalSheet = false)
         {
             using var workbook = new Workbook();
             using (var ms = new MemoryStream(original))
             {
                 workbook.LoadDocument(ms, string.Equals(extension, ".xlsx", StringComparison.OrdinalIgnoreCase) ? DocumentFormat.Xlsx : DocumentFormat.Xls);
             }
-            Result result = Apply(workbook, templatePath);
+            Result result = Apply(workbook, templatePath, systemApprovalSheet);
             return (result, result.Ok ? Save(original, extension, workbook, result) : null);
         }
 
@@ -170,11 +194,12 @@ namespace DMS.Services
             public List<Anchor> Anchors => AnchorOf.Values.Where(a => a != null).Distinct().ToList();
         }
 
-        static void Plan(Workbook upload, Workbook template, Result result)
+        static void Plan(Workbook upload, Workbook template, Result result, string skipApprovalSheet = null)
         {
             var templateSheets = new List<TemplateSheet>();
             foreach (Worksheet sheet in template.Worksheets)
             {
+                if (skipApprovalSheet != null && string.Equals(sheet.Name, skipApprovalSheet, StringComparison.OrdinalIgnoreCase)) continue;
                 var markers = TemplateMarkerService.Collect(template, sheet);
                 if (markers.Count == 0) continue;
                 var ts = new TemplateSheet { Sheet = sheet, Markers = markers };
@@ -198,6 +223,8 @@ namespace DMS.Services
             for (int i = 0; i < upload.Worksheets.Count; i++)
             {
                 Worksheet sheet = upload.Worksheets[i];
+                // the file's own approval sheet is replaced when printed (mode SHEET)
+                if (skipApprovalSheet != null && IsApprovalSheetOf(sheet, skipApprovalSheet)) continue;
                 var index = TextIndex(sheet);
                 TemplateSheet match = MatchSheet(sheet, index, templateSheets, unmarkedNames, out bool byName);
                 if (match == null) continue;
@@ -299,18 +326,38 @@ namespace DMS.Services
                 else
                 {
                     var c = chosen[a];
-                    if (c == null)
+                    bool freeText = m.Key.StartsWith("F_", StringComparison.OrdinalIgnoreCase) && !a.Canon.StartsWith("#");
+                    if (c == null && freeText && votes.Count > 0)
+                    {
+                        // The text beside the field is not a real label but the form's own wording
+                        // (the title next to "PEDOMAN MUTU", which old files word differently -
+                        // Hendra 2026-12-15): the other labels of the sheet fix the layout, so the
+                        // field goes to the same place as in the template.
+                        (dr, dc) = common;
+                        label = DisplayOf(ts, m.Key);
+                        card = "same place as in the template";
+                    }
+                    else if (c == null)
                     {
                         string missing = DisplayOf(ts, m.Key);
                         if (!gaps.Any(g => g.Label == missing && g.Sheet == sheet.Name))
-                            gaps.Add(NewGap(ts, m.Key, sheet.Name));
+                        {
+                            Gap gap = NewGap(ts, m.Key, sheet.Name);
+                            // what the file has where the label should be (the other labels fix the
+                            // layout), so the message can say "di file tertulis ..." (2026-12-15)
+                            if (votes.Count > 0) gap.FileText = TextAt(sheet, a.Row + common.dr, a.Col + common.dc);
+                            gaps.Add(gap);
+                        }
                         continue;
                     }
-                    dr = c.Value.Row - a.Row;
-                    dc = c.Value.Col - a.Col;
-                    label = c.Value.Text;
-                    card = !m.Key.StartsWith("F_", StringComparison.OrdinalIgnoreCase) || Canon(label).StartsWith("#")
-                        ? Quoted(label) : "next to " + Quoted(label);
+                    else
+                    {
+                        dr = c.Value.Row - a.Row;
+                        dc = c.Value.Col - a.Col;
+                        label = c.Value.Text;
+                        card = !m.Key.StartsWith("F_", StringComparison.OrdinalIgnoreCase) || Canon(label).StartsWith("#")
+                            ? Quoted(label) : "next to " + Quoted(label);
+                    }
                 }
 
                 CellRange r = m.Value;
@@ -363,6 +410,147 @@ namespace DMS.Services
                 }
             }
             return best;
+        }
+
+        /// <summary>The text of a cell (its merge anchor), or null when empty / out of the sheet.</summary>
+        static string TextAt(Worksheet sheet, int row, int col)
+        {
+            if (row < 0 || col < 0) return null;
+            Cell cell = TemplateMarkerService.ResolveMergeAnchor(sheet[row, col]);
+            if (cell.Value.IsEmpty) return null;
+            string text = TemplateMarkerService.CleanText(cell.DisplayText)?.Trim();
+            return string.IsNullOrWhiteSpace(text) || text.Length > MaxLabelLength ? null : text;
+        }
+
+        // ===================================================================
+        // Approval sheet of the template (mode SHEET, Hendra 2026-12-15)
+        // ===================================================================
+
+        /// <summary>
+        /// The template's own approval sheet: the one sheet with signature markers (DCS_SIGN_*), when the
+        /// template has more sheets and it is not the first (PDM, PRO: "LEMBAR PENGESAHAN"). Null when the
+        /// signature boxes are part of the form.
+        /// </summary>
+        public static string ApprovalSheetName(Workbook template)
+        {
+            if (template.Worksheets.Count < 2) return null;
+            var signed = template.Worksheets
+                .Where(ws => TemplateMarkerService.Collect(template, ws).Keys.Any(k => k.StartsWith("SIGN_", StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            if (signed.Count != 1 || signed[0].Index == 0) return null;
+            return signed[0].Name;
+        }
+
+        /// <summary>The same for a template file (null when there is none or it cannot be read).</summary>
+        public static string ApprovalSheetName(string templatePath)
+        {
+            if (templatePath == null || !File.Exists(templatePath)) return null;
+            try
+            {
+                using var template = new Workbook();
+                template.LoadDocument(templatePath);
+                return ApprovalSheetName(template);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>The file's own approval sheet: the same name, or "Lembar Pengesahan" written near the top.</summary>
+        static bool IsApprovalSheetOf(Worksheet sheet, string approvalSheetName)
+        {
+            if (SheetCanon(sheet.Name) == SheetCanon(approvalSheetName)) return true;
+            string wanted = Canon(approvalSheetName);
+            CellRange used = sheet.GetUsedRange();
+            if (used == null) return false;
+            int lastRow = Math.Min(used.BottomRowIndex, used.TopRowIndex + 15);
+            int lastCol = Math.Min(used.RightColumnIndex, used.LeftColumnIndex + 60);
+            for (int r = used.TopRowIndex; r <= lastRow; r++)
+            {
+                for (int c = used.LeftColumnIndex; c <= lastCol; c++)
+                {
+                    Cell cell = sheet.Cells[r, c];
+                    if (cell.Value.IsEmpty || !cell.Value.IsText) continue;
+                    string t = Canon(TemplateMarkerService.CleanText(cell.Value.TextValue));
+                    if (t == wanted || t == "lembar pengesahan") return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Puts the template's approval sheet into <paramref name="workbook"/> (the file being printed):
+        /// in place of the file's own approval sheet, or after the first sheet when it has none. Its
+        /// content, formats, merges, pictures and page setup are copied, formulas pointing at other
+        /// sheets of the template are replaced by their values, and its DCS_ markers are added, so the
+        /// usual marker path fills in the data and signatures. Returns false when the template has no
+        /// approval sheet of its own. Only the workbook in memory changes, not the stored file.
+        /// </summary>
+        public static bool InsertApprovalSheet(Workbook workbook, string templatePath)
+        {
+            if (templatePath == null || !File.Exists(templatePath)) return false;
+            using var template = new Workbook();
+            template.LoadDocument(templatePath);
+            string name = ApprovalSheetName(template);
+            if (name == null) return false;
+            template.Calculate();
+            Worksheet source = template.Worksheets[name];
+
+            int position = Math.Min(1, workbook.Worksheets.Count);
+            Worksheet own = workbook.Worksheets.FirstOrDefault(ws => IsApprovalSheetOf(ws, name));
+            if (own != null)
+            {
+                position = own.Index;
+                workbook.Worksheets.Remove(own);
+            }
+            string newName = name;
+            for (int n = 2; workbook.Worksheets.Any(ws => string.Equals(ws.Name, newName, StringComparison.OrdinalIgnoreCase)); n++)
+                newName = name + " (" + n + ")";
+
+            Worksheet target = workbook.Worksheets.Insert(position, newName);
+            target.CopyFrom(source);
+
+            // a formula into another sheet of the template (e.g. ='COVER REV'!H5) has nothing to point
+            // at here: keep its value
+            CellRange used = source.GetUsedRange();
+            if (used != null)
+            {
+                for (int r = used.TopRowIndex; r <= used.BottomRowIndex; r++)
+                {
+                    for (int c = used.LeftColumnIndex; c <= used.RightColumnIndex; c++)
+                    {
+                        Cell from = source.Cells[r, c];
+                        if (from.HasFormula && from.Formula.Contains('!'))
+                            target.Cells[r, c].Value = from.Value;
+                    }
+                }
+            }
+
+            // page setup (CopyFrom copies the cells; the print settings are set here to be sure)
+            target.ActiveView.Orientation = source.ActiveView.Orientation;
+            target.ActiveView.PaperKind = source.ActiveView.PaperKind;
+            target.ActiveView.Margins.Left = source.ActiveView.Margins.Left;
+            target.ActiveView.Margins.Right = source.ActiveView.Margins.Right;
+            target.ActiveView.Margins.Top = source.ActiveView.Margins.Top;
+            target.ActiveView.Margins.Bottom = source.ActiveView.Margins.Bottom;
+            DefinedName printArea = source.DefinedNames.FirstOrDefault(dn => string.Equals(dn.Name, "_xlnm.Print_Area", StringComparison.OrdinalIgnoreCase));
+            string area = printArea?.RefersTo;
+            if (!string.IsNullOrEmpty(area) && area.Contains('!'))
+            {
+                try { target.SetPrintRange(target.Range[area.Substring(area.LastIndexOf('!') + 1).Replace("$", "")]); }
+                catch { /* keep the copied sheet's own print setup */ }
+            }
+
+            foreach (var m in TemplateMarkerService.Collect(template, source))
+            {
+                string markerName = TemplateMarkerService.Prefix + m.Key.ToUpperInvariant();
+                if (target.DefinedNames.Any(dn => string.Equals(dn.Name, markerName, StringComparison.OrdinalIgnoreCase))) continue;
+                CellRange r = m.Value;
+                target.DefinedNames.Add(markerName, "=" + Quote(target.Name) + "!"
+                    + Reference(r.TopRowIndex, r.LeftColumnIndex, r.BottomRowIndex, r.RightColumnIndex));
+            }
+            return true;
         }
 
         static string SheetCanon(string name) =>
@@ -464,6 +652,17 @@ namespace DMS.Services
             (new Regex(@"^(disetujui|disahkan|approved)( oleh| by)?$"), "#approved"),
             (new Regex(@"^(diketahui|mengetahui|acknowledged)( oleh| by)?$"), "#known"),
             (new Regex(@"^(halaman|hal|page)$"), "#page"),
+            // the heading of a signature box: the position, short or in full (Hendra 2026-12-15:
+            // a PDM file wrote "Pembuat", "Departemen Head", "Executive Officer" where the template
+            // has "PIC", "DEPT. HEAD", "EO")
+            (new Regex(@"^(pic|pembuat|penyusun|person in charge)$"), "#pos-pic"),
+            (new Regex(@"^(staff|staf)$"), "#pos-staff"),
+            (new Regex(@"^((sec|sect|section|seksi|seksie)( head)?|kasie|kasi|section manager)$"), "#pos-sechead"),
+            (new Regex(@"^((dept|departemen|department|departement) ?(head|manager)|kadept|kepala departemen|manager)$"), "#pos-depthead"),
+            (new Regex(@"^((div|divisi|division) ?(head|manager)|kadiv|kepala divisi|general manager|gm)$"), "#pos-divhead"),
+            (new Regex(@"^(eo|executive officer|exec officer)$"), "#pos-eo"),
+            (new Regex(@"^(direktur|director|dir)$"), "#pos-direktur"),
+            (new Regex(@"^(presdir|presiden direktur|president director|presiden director|president direktur)$"), "#pos-presdir"),
         };
 
         static string Canon(string text)
