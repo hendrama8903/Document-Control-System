@@ -91,7 +91,16 @@ namespace DMS.Services
                 string later = levels.ScheduledFormats != null && i < levels.ScheduledFormats.Length ? levels.ScheduledFormats[i] : null;
                 if (later != levels.Formats[i]) formats.FirstOrDefault(f => f.Code == later)?.ScheduledFor.Add("Level " + (i + 1));
             }
-            foreach (var f in formats) f.Locked = f.Locked || f.BuiltIn || f.UsedBy.Count > 0 || f.ScheduledFor.Count > 0;
+            // Locked (2026-12-16) = numbers were really issued with it, not just "built in" or "assigned to a level":
+            // a format in use is locked once its levels hold documents, one in the change log once any document
+            // exists, and one waiting for its start date always (the schedule still needs it). On a clean system
+            // nothing has been issued, so even the built-in formats can still be changed or deleted.
+            foreach (var f in formats)
+            {
+                bool inLog = f.Locked;
+                int docsOnItsLevels = f.UsedBy.Sum(u => levels.LevelDocuments[int.Parse(u.Substring(6)) - 1]);
+                f.Locked = f.ScheduledFor.Count > 0 || docsOnItsLevels > 0 || (inLog && levels.Documents > 0);
+            }
             return formats;
         }
 
@@ -198,8 +207,9 @@ namespace DMS.Services
 
             bool shapeChanges = m.IsNew || existing.Template != template || !existing.Levels.SequenceEqual(levels);
             if (!m.IsNew && existing.Locked && shapeChanges)
-                return code + (existing.BuiltIn ? " is built in" : " has been used")
-                    + ": its template and levels stay, so numbers already given can be traced. Duplicate it to make a new format.";
+                return code + " has been used for numbers already given (or is scheduled): its template and levels stay, so those numbers can be traced. Duplicate it to make a new format.";
+            if (!m.IsNew && existing.UsedBy.Concat(existing.ScheduledFor).Any(u => !levels.Contains(int.Parse(u.Substring(6)))))
+                return code + " is in use (" + string.Join(", ", existing.UsedBy.Concat(existing.ScheduledFor)) + "): keep those levels ticked.";
             if (shapeChanges)
             {
                 string error = Validate(db, template, levels);
@@ -237,12 +247,15 @@ namespace DMS.Services
             return null;
         }
 
-        /// <summary>Deletes a format that was never assigned and is not built in.</summary>
+        /// <summary>Deletes a format no level uses or waits for and no issued number depends on (built-in ones too,
+        /// once nothing has been issued). Re-running the seed script puts a built-in format back.</summary>
         public static string Delete(DBContext db, string code)
         {
             var f = Get(db, code);
             if (f == null) return "Format " + code + " not found.";
-            if (f.Locked) return code + (f.BuiltIn ? " is built in." : " has been used: deactivate it instead.");
+            if (f.UsedBy.Count > 0 || f.ScheduledFor.Count > 0)
+                return code + " is in use (" + string.Join(", ", f.UsedBy.Concat(f.ScheduledFor)) + "): choose another format there first.";
+            if (f.Locked) return code + " has been used for numbers already given: deactivate it instead.";
             OrgChangeService.Execute(db, "DELETE FROM dbo.TB_M_NUMBER_FORMAT WHERE FORMAT_CODE = @C", ("@C", code));
             return null;
         }

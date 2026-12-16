@@ -28,6 +28,69 @@ namespace DMS.Services
             public string ChangedBy { get; set; }
             public DateTime? ChangedDt { get; set; }
             public int Changes { get; set; }
+            /// <summary>False for a document type that has no counter yet (it starts at 1 with its first document).</summary>
+            public bool HasCounter { get; set; } = true;
+            /// <summary>A key for the grid: the counter, or the level and type of one without a counter.</summary>
+            public string RowKey => HasCounter ? "K|" + Type + "|" + Code : "C|" + Level + "|" + Category;
+        }
+
+        /// <summary>
+        /// The rows of the Number grid (2026-12-16): every counter, plus a row for each active document type
+        /// that has no counter yet, so its format can be changed before the first document is made.
+        /// </summary>
+        public static List<Counter> Rows(DBContext db)
+        {
+            var rows = List(db);
+            var types = OrgChangeService.Query(db, @"SELECT [LEVEL] AS LV, DOCUMENT_CODE FROM dbo.TB_M_DOCUMENT
+                WHERE ISNULL(DELETE_FLAG, 0) = 0 AND [LEVEL] BETWEEN 1 AND 4 ORDER BY [LEVEL], DOCUMENT_CODE");
+            foreach (var t in types)
+            {
+                int level = Convert.ToInt32(t["LV"]);
+                string category = t["DOCUMENT_CODE"] as string;
+                if (rows.Any(c => c.HasCounter && c.Level == level && c.Category == category)) continue;
+                rows.Add(new Counter { HasCounter = false, Level = level, Category = category, NextNumber = "-" });
+            }
+            return rows.OrderBy(c => c.Level ?? 9).ThenBy(c => c.Category).ThenBy(c => c.Code).ToList();
+        }
+
+        /// <summary>
+        /// Deletes a counter that no document carries (current or history). The next document of that prefix
+        /// starts at 1 again (sp_GetNextSeqNo makes the counter). Logged with its reason. Returns an error, or null.
+        /// </summary>
+        public static string Delete(DBContext db, string type, string code, string reason, string user)
+        {
+            reason = (reason ?? "").Trim();
+            if (reason.Length < 5) return "Give the reason for the delete.";
+            if (reason.Length > 500) reason = reason.Substring(0, 500);
+
+            using var tx = db.Database.BeginTransaction();
+            try
+            {
+                var row = OrgChangeService.Query(db, @"
+                    SELECT ISNULL(Q.SEQ_NO, 0) AS SEQ_NO, A.DOCUMENTS
+                    FROM dbo.TB_M_SEQUENCE Q WITH (UPDLOCK, HOLDLOCK)
+                    OUTER APPLY (SELECT COUNT(DISTINCT P.DOCUMENT_CODE) AS DOCUMENTS FROM (" + PrefixDocs + @") P) A
+                    WHERE Q.SEQ_TYPE = @T AND Q.SEQ_CODE = @C", ("@T", type), ("@C", code)).FirstOrDefault();
+                if (row == null) { tx.Rollback(); return "Counter " + code + " not found."; }
+                int documents = row["DOCUMENTS"] is int d ? d : 0;
+                if (documents > 0)
+                {
+                    tx.Rollback();
+                    return "Counter " + code + " cannot be deleted: " + documents + " document(s) carry its numbers. Use Set Number or Reset instead.";
+                }
+                OrgChangeService.Execute(db, @"
+                    DELETE FROM dbo.TB_M_SEQUENCE WHERE SEQ_TYPE = @T AND SEQ_CODE = @C;
+                    INSERT INTO dbo.TB_M_SEQUENCE_LOG (SEQ_TYPE, SEQ_CODE, ACTION, OLD_NO, NEW_NO, REASON, CHANGED_BY, CHANGED_DT)
+                    VALUES (@T, @C, 'DELETE', @O, NULL, @R, @U, GETDATE());",
+                    ("@T", type), ("@C", code), ("@O", Convert.ToInt32(row["SEQ_NO"])), ("@R", reason), ("@U", user));
+                tx.Commit();
+                return null;
+            }
+            catch
+            {
+                tx.Rollback();
+                throw;
+            }
         }
 
         // Documents of a counter, current revisions and history (a renumbered document keeps its old

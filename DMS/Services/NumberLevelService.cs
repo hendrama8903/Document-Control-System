@@ -6,7 +6,7 @@ namespace DMS.Services
     /// The number format of each document level (Document Numbering > Number Format): TB_M_NUMBER_LEVEL
     /// holds the TB_M_NUMBER_FORMAT code of Level 1-4, TB_M_NUMBER_LEVEL_LOG every change with its reason
     /// and effective date. Until 2026-12-11 this was kept per management system; the DMS now has QMS only
-    /// (SQL/QmsOnly_Migration.sql). Also the report of renumbered documents (Number Mapping).
+    /// (SQL/QmsOnly_Migration.sql).
     /// </summary>
     public static class NumberLevelService
     {
@@ -135,6 +135,71 @@ namespace DMS.Services
             return null;
         }
 
+        /// <summary>
+        /// The simple way (2026-12-14): give the levels a template directly. The format library is kept
+        /// behind the scenes - a format with the same template is reused (activated when it was inactive,
+        /// its levels widened when it was never used), otherwise a new one is made with a generated code -
+        /// then Save above changes the levels with the same rules (effective date, reason, log).
+        /// Returns an error, or null.
+        /// </summary>
+        public static string SaveTemplate(DBContext db, IList<int> levels, string template, string reason, string user, DateTime? effectiveDate)
+        {
+            int[] lv = (levels ?? new List<int>()).Where(l => l >= 1 && l <= 4).Distinct().OrderBy(l => l).ToArray();
+            template = (template ?? "").Trim();
+            if (lv.Length == 0) return "Choose at least one level.";
+            string error = NumberFormatService.Validate(db, template, lv);
+            if (error != null) return error;
+            if ((reason ?? "").Trim().Length < 5) return "Give the reason for the change (e.g. the guideline and its revision).";
+            var now = Get(db);
+            if (now.ScheduledLogId != null)
+                return "A change is already scheduled for " + now.ScheduledDate.Value.ToString("dd MMM yyyy")
+                    + ". Cancel it first, then save the new one.";
+
+            string Norm(string t) => System.Text.RegularExpressions.Regex.Replace(t ?? "", @"\{SEQ\}", "{SEQ:3}");
+            var library = NumberFormatService.List(db);
+            var twin = library.FirstOrDefault(f => Norm(f.Template) == Norm(template));
+            string code;
+            if (twin != null)
+            {
+                code = twin.Code;
+                var missing = lv.Where(l => !twin.Levels.Contains(l)).ToArray();
+                if (missing.Length > 0)
+                {
+                    if (twin.Locked)
+                        return "Format " + twin.Code + " already has this template but is only for "
+                            + string.Join(", ", twin.Levels.Select(l => "Level " + l))
+                            + ". Change the template slightly (e.g. another separator) or ask the administrator to use Format Library.";
+                    OrgChangeService.Execute(db, "UPDATE dbo.TB_M_NUMBER_FORMAT SET LEVELS = @L, CHANGED_BY = @U, CHANGED_DT = GETDATE() WHERE FORMAT_CODE = @C",
+                        ("@L", string.Join(",", twin.Levels.Concat(lv).Distinct().OrderBy(l => l))), ("@U", user), ("@C", code));
+                }
+                if (!twin.Active)
+                {
+                    string e = NumberFormatService.SetActive(db, code, true, user);
+                    if (e != null) return e;
+                }
+            }
+            else
+            {
+                string stem = "L" + string.Join("", lv) + "_" + DateTime.Today.ToString("yyMMdd");
+                code = stem;
+                for (int n = 2; library.Any(f => f.Code == code); n++) code = stem + "_" + n;
+                error = NumberFormatService.Save(db, new NumberFormatService.SaveModel
+                {
+                    IsNew = true,
+                    Code = code,
+                    Name = string.Join(", ", lv.Select(l => "Level " + l)) + " - " + DateTime.Today.ToString("dd MMM yyyy"),
+                    Template = template,
+                    Description = (reason ?? "").Trim().Length > 500 ? reason.Trim().Substring(0, 500) : (reason ?? "").Trim(),
+                    Levels = lv.ToList()
+                }, user);
+                if (error != null) return error;
+            }
+
+            var formats = now.Formats.ToArray();
+            foreach (int l in lv) formats[l - 1] = code;
+            return Save(db, formats, reason, user, effectiveDate);
+        }
+
         /// <summary>The company code the numbers start with (MSystem COMPANY_CODE; HMMI first), for the examples.</summary>
         public static string CompanyCode(DBContext db) =>
             (OrgChangeService.Scalar(db, @"SELECT TOP 1 SYSTEM_CODE FROM dbo.TB_M_SYSTEM WHERE SYSTEM_TYPE = 'COMPANY_CODE'
@@ -162,92 +227,6 @@ namespace DMS.Services
                 LEFT JOIN dbo.TB_M_USER U ON U.USERNAME = G.CHANGED_BY
                 LEFT JOIN dbo.TB_M_USER CU ON CU.USERNAME = G.CANCELLED_BY
                 ORDER BY G.LOG_ID DESC");
-        }
-
-        // ---- Number mapping report (P7, 2026-11-25) ----
-
-        public class NumberMapRow
-        {
-            public string OldCode { get; set; }
-            public string NewCode { get; set; }
-            /// <summary>The number in use today when it was changed again later (A -> B -> C: C).</summary>
-            public string CurrentCode { get; set; }
-            public string Title { get; set; }
-            public string Category { get; set; }
-            public int? Level { get; set; }
-            public string Department { get; set; }
-            public int? Revision { get; set; }
-            public DateTime? ChangedDt { get; set; }
-            public string ChangedBy { get; set; }
-            /// <summary>Status of the revision that took the new number: until it is approved the old number is in force.</summary>
-            public string Status { get; set; }
-            public string StatusCode { get; set; }
-        }
-
-        /// <summary>
-        /// Old number -> new number of every document renumbered at a revision (PREVIOUS_DOCUMENT_CODE,
-        /// Organization Change tahap 3): one row per change, at the first revision that carried the new
-        /// number. Filter: the date of that revision.
-        /// </summary>
-        public static List<NumberMapRow> NumberMapping(DBContext db, DateTime? from, DateTime? to)
-        {
-            var rows = OrgChangeService.Query(db, @"
-                ;WITH R AS (
-                    SELECT D.DOCUMENT_CODE, D.PREVIOUS_DOCUMENT_CODE, D.DOCUMENT_TRANSACTION_NAME, D.DOCUMENT_ID,
-                           D.LEVEL_CODE, D.DEPARTMENT_NAME, D.REVISION, D.STATUS, D.CREATED_BY, D.CREATED_DT
-                    FROM dbo.TB_R_DOCUMENT D
-                    WHERE D.PREVIOUS_DOCUMENT_CODE IS NOT NULL AND D.PREVIOUS_DOCUMENT_CODE <> D.DOCUMENT_CODE AND ISNULL(D.DELETE_FLAG, 0) = 0
-                    UNION ALL
-                    SELECT H.DOCUMENT_CODE, H.PREVIOUS_DOCUMENT_CODE, H.DOCUMENT_TRANSACTION_NAME, H.DOCUMENT_ID,
-                           H.LEVEL_CODE, H.DEPARTMENT_NAME, H.REVISION, H.STATUS, H.CREATED_BY, H.CREATED_DT
-                    FROM dbo.TB_R_DOCUMENT_HISTORY H
-                    WHERE H.PREVIOUS_DOCUMENT_CODE IS NOT NULL AND H.PREVIOUS_DOCUMENT_CODE <> H.DOCUMENT_CODE),
-                F AS (
-                    SELECT R.*, ROW_NUMBER() OVER (PARTITION BY R.DOCUMENT_CODE, R.PREVIOUS_DOCUMENT_CODE
-                                                   ORDER BY R.REVISION, R.CREATED_DT) AS RN
-                    FROM R)
-                SELECT F.PREVIOUS_DOCUMENT_CODE, F.DOCUMENT_CODE, F.DOCUMENT_TRANSACTION_NAME,
-                       C.DOCUMENT_CODE AS CATEGORY, F.LEVEL_CODE, F.DEPARTMENT_NAME, F.REVISION, F.CREATED_DT,
-                       ISNULL(U.FULL_NAME, F.CREATED_BY) AS CREATED_BY_NAME,
-                       -- the revision with the new number as it stands now (it may have been approved since)
-                       ISNULL(CUR.STATUS, F.STATUS) AS STATUS, ISNULL(S.SYSTEM_VALUE, ISNULL(CUR.STATUS, F.STATUS)) AS STATUS_NAME
-                FROM F
-                LEFT JOIN dbo.TB_M_DOCUMENT C ON C.DOCUMENT_ID = F.DOCUMENT_ID
-                LEFT JOIN dbo.TB_M_USER U ON U.USERNAME = F.CREATED_BY
-                OUTER APPLY (SELECT TOP 1 X.STATUS FROM dbo.TB_R_DOCUMENT X
-                             WHERE X.DOCUMENT_CODE = F.DOCUMENT_CODE AND X.REVISION = F.REVISION AND ISNULL(X.DELETE_FLAG, 0) = 0) CUR
-                LEFT JOIN dbo.TB_M_SYSTEM S ON S.SYSTEM_TYPE = 'DOC_STATUS' AND S.SYSTEM_CODE = ISNULL(CUR.STATUS, F.STATUS)
-                WHERE F.RN = 1
-                  AND (@FROM IS NULL OR F.CREATED_DT >= @FROM)
-                  AND (@TO IS NULL OR F.CREATED_DT < DATEADD(DAY, 1, @TO))
-                ORDER BY F.CREATED_DT DESC, F.PREVIOUS_DOCUMENT_CODE",
-                ("@FROM", (object)from?.Date ?? DBNull.Value), ("@TO", (object)to?.Date ?? DBNull.Value))
-            .Select(r => new NumberMapRow
-            {
-                OldCode = r["PREVIOUS_DOCUMENT_CODE"] as string,
-                NewCode = r["DOCUMENT_CODE"] as string,
-                Title = r["DOCUMENT_TRANSACTION_NAME"] as string,
-                Category = r["CATEGORY"] as string,
-                Level = r["LEVEL_CODE"] is int l ? l : (int?)null,
-                Department = r["DEPARTMENT_NAME"] as string,
-                Revision = r["REVISION"] is int v ? v : (int?)null,
-                ChangedDt = r["CREATED_DT"] as DateTime?,
-                ChangedBy = r["CREATED_BY_NAME"] as string,
-                StatusCode = r["STATUS"] as string,
-                Status = r["STATUS_NAME"] as string
-            }).ToList();
-
-            // follow later changes forward (A -> B, then B -> C: A and B are both known as C today)
-            var next = rows.GroupBy(r => r.OldCode, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.ChangedDt).First().NewCode, StringComparer.OrdinalIgnoreCase);
-            foreach (var row in rows)
-            {
-                string code = row.NewCode;
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { row.OldCode };
-                while (next.TryGetValue(code, out string later) && seen.Add(code)) code = later;
-                row.CurrentCode = code;
-            }
-            return rows;
         }
     }
 }

@@ -47,17 +47,6 @@
 .np-status-applied { background: #ECFDF3; color: #027A48; }
 .np-status-scheduled { background: #FFFAEB; color: #B54708; }
 .np-status-cancelled { background: #F2F4F7; color: #667085; text-decoration: line-through; }
-.np-map-dialog { width: min(1100px, calc(100vw - 32px)); }
-.np-map-filter { display: grid; grid-template-columns: 160px 160px auto; gap: 10px; align-items: end; margin-bottom: 10px; }
-.np-map-filter .form-control { height: 32px; padding: 4px 8px; font-size: 13px; }
-.np-map-btns { display: flex; gap: 6px; }
-.np-map-wrap { max-height: 52vh; overflow: auto; border: 1px solid #EAECF0; border-radius: 10px; }
-.np-map-wrap .np-table thead th { position: sticky; top: 0; background: #F9FAFB; z-index: 1; }
-.np-arrow { color: #98A2B3; margin: 0 4px; }
-@media (max-width: 720px) {
-    .np-map-filter { grid-template-columns: 1fr 1fr; }
-    .np-map-btns { grid-column: 1 / -1; }
-}
 
 /* ---- tabs: a segmented switch like My Documents | Reference Documents (UserDashboard); underline tabs were too faint ---- */
 .dn-card { padding: 0 0 6px; }
@@ -141,3 +130,67 @@
 .fm-levels label { font-weight: 500; font-size: 13px; margin: 0; display: inline-flex; align-items: center; gap: 5px; }
 .np-part-bad { color: #B42318; text-decoration: wavy underline; }
 @media (max-width: 640px) { .fm-grid2 { grid-template-columns: minmax(0, 1fr); } }
+
+#npStartFrom { margin-bottom: 6px; }
+/* the master-page toolbar (dp-toolbar) inside a tab pane (2026-12-14) */
+.dn-toolbar { padding: 0 0 12px; margin-bottom: 12px; }
+.dn-actions { display: inline-block; }
+.dn-toolbar .dp-toolbar-right { margin-left: auto; }
+.dn-toolbar .dp-icon-btn { flex: none; }
+
+/* ---- Change Format in 3 steps (2026-12-16) ---- */
+.np-steps { display: flex; align-items: center; gap: 10px; padding: 10px 20px; background: #F9FAFB; border-bottom: 1px solid #EAECF0; font-size: 12.5px; color: #98A2B3; }
+.np-steps .fa { font-size: 14px; color: #D0D5DD; }
+.np-step { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.np-step b { width: 20px; height: 20px; border-radius: 50%; background: #E4E7EC; color: #667085; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; }
+.np-step.active { color: #1C3FA6; }
+.np-step.active b { background: #2450D8; color: #fff; }
+.np-step.done { color: #027A48; }
+.np-step.done b { background: #12B76A; color: #fff; }
+.np-step.skipped { color: #D0D5DD; text-decoration: line-through; }
+.np-pane { display: none; }
+.np-pane.active { display: block; }
+.np-lead { font-size: 13px; color: #475467; margin-bottom: 12px; }
+.np-foot-gap { flex: 1; }
+
+.np-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.np-card { display: flex; align-items: center; gap: 10px; margin: 0; padding: 12px 14px; background: #fff; border: 1px solid #D0D5DD; border-radius: 10px; cursor: pointer; font-weight: 400 !important; position: relative; }
+.np-card:hover { border-color: #9DB5F0; }
+.np-card.selected { border-color: #2450D8; background: #EFF4FF; box-shadow: 0 0 0 2px rgba(36, 80, 216, .12); }
+.np-card input { margin: 0; flex: none; }
+.np-card-main { display: flex; flex-direction: column; min-width: 0; }
+.np-card-example { font-family: Consolas, monospace; font-size: 14px; font-weight: 700; color: #101828; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-card-words { font-size: 11.5px; color: #667085; margin-top: 2px; }
+.np-card-badge { position: absolute; top: 8px; right: 10px; font-size: 10px; font-weight: 700; color: #175CD3; background: #EFF8FF; border-radius: 999px; padding: 0 8px; }
+.np-card-custom { border-style: dashed; }
+.np-card-custom .np-card-example { font-family: inherit; font-size: 13px; color: #344054; }
+
+.np-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 12px; background: #F9FAFB; border: 1px solid #EAECF0; border-radius: 10px; margin-bottom: 8px; min-height: 58px; }
+.np-chip { display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px; background: #fff; border: 1px solid #B2CCFF; border-radius: 8px; }
+.np-chip-name { font-size: 12.5px; font-weight: 700; color: #1C3FA6; padding: 0 4px; }
+.np-chip-btn { border: 0; background: transparent; color: #667085; width: 20px; height: 22px; border-radius: 5px; font-size: 12px; line-height: 1; padding: 0; }
+.np-chip-btn:hover:not(:disabled) { background: #EFF4FF; color: #2450D8; }
+.np-chip-btn:disabled { opacity: .3; cursor: default; }
+.np-chip .np-rm:hover { background: #FEF3F2; color: #B42318; }
+.np-width-sel, .np-sep-sel { height: 24px; border: 1px solid #D0D5DD; border-radius: 6px; background: #fff; font-size: 11.5px; padding: 0 2px; color: #344054; }
+.np-sep-sel { font-family: Consolas, monospace; font-weight: 700; min-width: 54px; }
+.np-add-wrap { position: relative; margin-bottom: 10px; }
+.np-add-menu { position: absolute; z-index: 20; top: 38px; left: 0; width: 360px; max-height: 260px; overflow-y: auto; background: #fff; border: 1px solid #D0D5DD; border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 24, 40, .14); padding: 4px; }
+.np-add-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 7px 10px; border-radius: 7px; }
+.np-add-item:hover { background: #EFF4FF; }
+.np-add-item b { display: block; font-size: 12.5px; color: #101828; }
+.np-add-item span { display: block; font-size: 11px; color: #667085; }
+.np-advanced { margin: 10px 0 8px; }
+.np-advanced summary { font-size: 12px; color: #667085; cursor: pointer; margin-bottom: 6px; }
+
+.np-compare { display: flex; align-items: center; gap: 14px; padding: 12px 14px; background: #F9FAFB; border: 1px solid #EAECF0; border-radius: 10px; margin-bottom: 4px; flex-wrap: wrap; }
+.np-compare > div { display: flex; flex-direction: column; gap: 3px; }
+.np-compare > .fa { color: #98A2B3; font-size: 18px; }
+.np-when { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.np-when label { margin: 0; font-weight: 500; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+.np-also { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 10px 0 6px; font-size: 12.5px; }
+.np-also label { margin: 0; font-weight: 500; display: inline-flex; align-items: center; gap: 5px; }
+.np-label-inline { font-weight: 600; color: #344054; }
+.np-summary { margin: 10px 0 6px; padding: 10px 14px 10px 30px; background: #F0F9FF; border: 1px solid #B9E6FE; border-radius: 10px; font-size: 12.5px; color: #175CD3; }
+.np-summary li { margin: 3px 0; }
+@media (max-width: 640px) { .np-cards { grid-template-columns: minmax(0, 1fr); } .np-add-menu { width: 100%; } }

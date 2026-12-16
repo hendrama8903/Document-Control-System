@@ -13,13 +13,13 @@ namespace DMS.Controllers
     ///  * Counters - the last number used per prefix (TB_M_SEQUENCE, made by sp_GetNextSeqNo), with the
     ///    level / category of the prefix; Edit raises, Reset lowers, each with a reason
     ///    (Services/NumberCounterService, TB_M_SEQUENCE_LOG);
-    ///  * Number Mapping - old -> new numbers of renumbered documents, with an Excel download.
     /// </summary>
     public class MSequenceController : BaseController
     {
         private const string MenuUrl = "/MSequence/Index";
         public const string FunctionEdit = "MSEQUENCE-EDIT";
         public const string FunctionReset = "MSEQUENCE-RESET";
+        public const string FunctionDelete = "MSEQUENCE-DELETE";
 
         private readonly DBContext db;
         public MSequenceController(DBContext db)
@@ -40,6 +40,7 @@ namespace DMS.Controllers
             }
             ViewData["Edit"] = HasFunction(FunctionEdit);
             ViewData["Reset"] = HasFunction(FunctionReset);
+            ViewData["Delete"] = HasFunction(FunctionDelete);
             ViewData["Pattern"] = HasPatternFunction();
             ViewData["Title"] = "Document Numbering";
             return View();
@@ -88,6 +89,21 @@ namespace DMS.Controllers
                     : "Number format saved. New documents follow it; numbers already given stay." });
         }
 
+        /// <summary>Gives levels a template directly (2026-12-14); the format library is handled behind the scenes.</summary>
+        [HttpPost]
+        public JsonResult SaveLevelTemplate(List<int> levels, string template, string reason, DateTime? effectiveDate)
+        {
+            JsonResult denied = DenyWithoutNumberingMenu();
+            if (denied != null) return denied;
+            if (!HasPatternFunction()) return Json(new { status = false, message = "You are not authorized to change number formats." });
+            string error = Services.NumberLevelService.SaveTemplate(db, levels, template, reason, GetLoginUsername(), effectiveDate);
+            bool later = effectiveDate != null && effectiveDate.Value.Date > DateTime.Today;
+            return error != null ? Json(new { status = false, message = error })
+                : Json(new { status = true, message = later
+                    ? "Number format scheduled: new documents follow it from " + effectiveDate.Value.ToString("dd MMM yyyy") + "; until then the current format stays."
+                    : "Number format saved. New documents follow it; numbers already given stay." });
+        }
+
         /// <summary>Withdraws a format change still waiting for its effective date (P7, 2026-11-25).</summary>
         [HttpPost]
         public JsonResult CancelLevelFormats(int logId)
@@ -98,72 +114,6 @@ namespace DMS.Controllers
             string error = Services.NumberLevelService.CancelScheduled(db, logId, GetLoginUsername());
             return error == null ? Json(new { status = true, message = "The scheduled change was cancelled; the current format stays." })
                 : Json(new { status = false, message = error });
-        }
-
-        // ---- Number mapping report (P7, 2026-11-25): old number -> new number of renumbered documents ----
-
-        [HttpGet]
-        public JsonResult NumberMapping(DateTime? from, DateTime? to)
-        {
-            JsonResult denied = DenyWithoutNumberingMenu();
-            if (denied != null) return denied;
-            return Json(new { status = true, data = Services.NumberLevelService.NumberMapping(db, from, to) });
-        }
-
-        [HttpGet]
-        public IActionResult NumberMappingExcel(DateTime? from, DateTime? to)
-        {
-            if (GetLoginUsername() == null) return Redirect("/Auth/Login");
-            if (!HasMenuAccess("/MSequence/Index")) return StatusCode(403);
-            var rows = Services.NumberLevelService.NumberMapping(db, from, to);
-
-            IWorkbook workbook = new XSSFWorkbook();
-            ISheet sheet = workbook.CreateSheet("Number Mapping");
-            var bold = workbook.CreateFont(); bold.IsBold = true;
-            var titleFont = workbook.CreateFont(); titleFont.IsBold = true; titleFont.FontHeightInPoints = 13;
-            var titleStyle = workbook.CreateCellStyle(); titleStyle.SetFont(titleFont);
-            var head = workbook.CreateCellStyle(); head.SetFont(bold);
-            head.FillForegroundColor = NPOI.HSSF.Util.HSSFColor.Grey25Percent.Index; head.FillPattern = FillPattern.SolidForeground;
-            foreach (var s in new[] { head }) { s.BorderBottom = s.BorderTop = s.BorderLeft = s.BorderRight = BorderStyle.Thin; s.WrapText = true; s.VerticalAlignment = VerticalAlignment.Center; }
-            var cell = workbook.CreateCellStyle();
-            cell.BorderBottom = cell.BorderTop = cell.BorderLeft = cell.BorderRight = BorderStyle.Thin; cell.VerticalAlignment = VerticalAlignment.Top; cell.WrapText = true;
-
-            sheet.CreateRow(0).CreateCell(0).SetCellValue("Document Number Mapping (Old -> New)");
-            sheet.GetRow(0).GetCell(0).CellStyle = titleStyle;
-            string filter = "Period: " + (from?.ToString("dd MMM yyyy") ?? "start") + " - " + (to?.ToString("dd MMM yyyy") ?? "today")
-                + "   Printed: " + DateTime.Now.ToString("dd MMM yyyy HH:mm") + " by " + GetLoginUsername();
-            sheet.CreateRow(1).CreateCell(0).SetCellValue(filter);
-
-            string[] headers = { "No", "Old Number", "New Number", "Current Number", "Document Name", "Category", "Level",
-                                 "Department", "Revision (New No.)", "Changed On", "Changed By", "Status of the Revision" };
-            IRow headerRow = sheet.CreateRow(3);
-            for (int c = 0; c < headers.Length; c++) { var h = headerRow.CreateCell(c); h.SetCellValue(headers[c]); h.CellStyle = head; }
-
-            int r = 4, no = 1;
-            foreach (var m in rows)
-            {
-                IRow row = sheet.CreateRow(r++);
-                object[] values = { no++, m.OldCode, m.NewCode, m.CurrentCode == m.NewCode ? "" : m.CurrentCode, m.Title, m.Category,
-                                    m.Level?.ToString(), m.Department, m.Revision?.ToString("00"), m.ChangedDt?.ToString("dd MMM yyyy"), m.ChangedBy, m.Status };
-                for (int c = 0; c < values.Length; c++)
-                {
-                    var x = row.CreateCell(c);
-                    if (values[c] is int i) x.SetCellValue(i); else x.SetCellValue(values[c] as string ?? "");
-                    x.CellStyle = cell;
-                }
-            }
-            if (rows.Count == 0) sheet.CreateRow(4).CreateCell(0).SetCellValue("No document was renumbered in this period.");
-            r = Math.Max(r, 5) + 1;
-            sheet.CreateRow(r).CreateCell(0).SetCellValue("Until the revision with the new number is approved, the old number stays in force. Current Number: the number in use today when the document was renumbered again later.");
-
-            int[] widths = { 5, 26, 26, 26, 44, 11, 7, 28, 11, 14, 24, 22 };
-            for (int c = 0; c < widths.Length; c++) sheet.SetColumnWidth(c, widths[c] * 256);
-            sheet.CreateFreezePane(0, 4);
-
-            using var ms = new MemoryStream();
-            workbook.Write(ms);
-            return File(ms.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                "NUMBER-MAPPING-" + DateTime.Now.ToString("yyyy-MM-dd_HHmmss") + ".xlsx");
         }
 
         // ---- Number formats (P9, 2026-11-26): the template library; changed with MSEQUENCE-PATTERN ----
@@ -229,7 +179,27 @@ namespace DMS.Controllers
         {
             JsonResult denied = DenyWithoutNumberingMenu();
             if (denied != null) return denied;
-            return Json(new { status = true, data = Services.NumberCounterService.List(db) });
+            return Json(new { status = true, data = Services.NumberCounterService.Rows(db) });
+        }
+
+        /// <summary>Deletes a counter no document carries (MSEQUENCE-DELETE), with a reason.</summary>
+        [HttpPost]
+        public JsonResult CounterDelete(string type, string code, string reason)
+        {
+            JsonResult denied = DenyWithoutNumberingMenu();
+            if (denied != null) return denied;
+            if (!HasFunction(FunctionDelete))
+                return Json(new { status = false, message = "You are not authorized to delete counters." });
+            try
+            {
+                string error = Services.NumberCounterService.Delete(db, type, code, reason, GetLoginUsername());
+                return error != null ? Json(new { status = false, message = error })
+                    : Json(new { status = true, message = "Counter " + code + " deleted. The next document of this prefix starts at 1." });
+            }
+            catch (Exception ex)
+            {
+                return Json(new { status = false, message = ex.Message });
+            }
         }
 
         [HttpGet]
