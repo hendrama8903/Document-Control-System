@@ -25,7 +25,15 @@ BEGIN
 	set @vSeq1 = 0;
 	SET @pReturnMsg = NULL;
 
-	-- the format of this level (TB_M_NUMBER_LEVEL, dbo.fn_NumberLevel_Format) builds the number
+	-- A level may have no format (2026-12-17: Unassign Format in Document Numbering): no number then,
+	-- unless the category has its own format (P12, dbo.fn_NumberCategory_Format)
+	IF TRY_CAST(@pDocLevel AS INT) BETWEEN 1 AND 4 AND dbo.fn_NumberCategory_Format(TRY_CAST(@pDocLevel AS INT), @pDocCode) IS NULL
+	BEGIN
+		SET @pReturnMsg = 'ERROR: ' + ISNULL(@pDocCode, 'This category') + ' (Level ' + @pDocLevel + ') has no number format. Ask the administrator to assign one in Master Data > Document Numbering.';
+		RETURN;
+	END
+
+	-- the format of this category, else of its level (dbo.fn_NumberCategory_Format, P12) builds the number
 	SET @vDocNo = dbo.fn_DocumentNumber_Prefix(@pDocLevel, @pCompanyCode, @pDocCode, @pProcessCode,
 		@pDivCode, @pDeptCode, @pSectionCode, @pDate);
 	IF @vDocNo IS NULL

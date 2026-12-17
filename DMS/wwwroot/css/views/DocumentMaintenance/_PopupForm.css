@@ -910,3 +910,37 @@
     #adfSectionDocType > .row > .form-group:nth-child(2) { width: 28%; }   /* Date */
     #adfSectionDocType > .row > .form-group:nth-child(3) { width: 44%; }   /* Document No */
 }
+
+/* Document Upload as a plain field like the text inputs (2026-12-17): the file name + Browse.
+   Still #addEditDropzone, so a click opens the file dialog and a file may be dropped on it. */
+#modalAddEdit .adf-filefield { display: flex; align-items: stretch; height: 34px; border: 1px solid #D0D5DD; border-radius: 8px;
+    background: #fff; cursor: pointer; overflow: hidden; transition: border-color .15s, box-shadow .15s; }
+#modalAddEdit .adf-filefield:hover { border-color: #84ADFF; }
+#modalAddEdit .adf-filefield.dragover { border-color: #2450D8; box-shadow: 0 0 0 3px rgba(36, 80, 216, .15); background: #F5F8FF; }
+#modalAddEdit .adf-filefield.disabled { background: #F2F4F7; cursor: not-allowed; pointer-events: none; opacity: .7; }
+#modalAddEdit .adf-filefield-name { flex: 1; min-width: 0; padding: 0 10px; line-height: 32px; font-size: 13px; color: #101828;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#modalAddEdit .adf-filefield-name.empty { color: #98A2B3; }
+#modalAddEdit .adf-filefield-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; font-size: 12.5px; font-weight: 600;
+    color: #344054; background: #F9FAFB; border-left: 1px solid #D0D5DD; }
+#modalAddEdit .adf-filefield:hover .adf-filefield-btn { color: #2450D8; background: #EFF4FF; }
+#modalAddEdit .adf-filefield-hint { margin-top: 4px; font-size: 11.5px; color: #98A2B3; }
+#modalAddEdit .form-group.adf-invalid .adf-filefield { border-color: #F04438; background: #FFFBFA; }
+
+/* page loading while the file is checked (2026-12-17, dmShowFileCheckLoading) */
+.dm-loading { min-width: 280px; padding: 22px 28px; background: #fff; border-radius: 14px; box-shadow: 0 20px 40px rgba(16, 24, 40, .25);
+    text-align: center; font-family: Inter, sans-serif; }
+.dm-loading .fa-spinner { font-size: 30px; color: #2450D8; }
+.dm-loading-title { margin-top: 10px; font-size: 15px; font-weight: 700; color: #101828; }
+.dm-loading-sub { margin-top: 2px; font-size: 12.5px; color: #667085; }
+
+/* Checks: short cards (2026-12-17) */
+#addEditFileCheck .fc-card.fc-short { padding: 10px 12px; }
+#addEditFileCheck .fc-card.fc-short .fc-title { margin: 0; }
+#addEditFileCheck .fc-card.fc-short .fc-sub { margin: 4px 0 0 22px; }
+#addEditFileCheck .fc-card.fc-short .fc-actions { margin: 8px 0 0 22px; display: flex; align-items: center; gap: 10px; }
+#addEditFileCheck .fc-found { font-size: 11.5px; color: #667085; border-bottom: 1px dotted #98A2B3; cursor: help; white-space: pre-line; }
+
+/* Division / Department / Section in a third each (2026-12-17): their lists stay wide */
+.select2-dropdown.dm-wide-list { min-width: 320px; }
+.select2-dropdown.dm-wide-list .select2-results__option { white-space: nowrap; }

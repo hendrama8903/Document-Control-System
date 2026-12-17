@@ -47,6 +47,11 @@ namespace DMS.Services
             /// <summary>Where it is assigned now ("Level 1") and where a scheduled change puts it.</summary>
             public List<string> UsedBy { get; set; } = new List<string>();
             public List<string> ScheduledFor { get; set; } = new List<string>();
+            /// <summary>P12: the categories that have it as their own format ("SPR"), with each one's level.</summary>
+            public List<string> UsedByCategories { get; set; } = new List<string>();
+            public List<int> CategoryLevels { get; set; } = new List<int>();
+            /// <summary>Everything that uses it now or later, for the messages ("Level 2, SPR").</summary>
+            public IEnumerable<string> InUse => UsedBy.Concat(ScheduledFor).Concat(UsedByCategories);
             /// <summary>Ever assigned (now, scheduled or in the pattern log): its template and levels stay.</summary>
             public bool Locked { get; set; }
             public string ChangedBy { get; set; }
@@ -65,7 +70,9 @@ namespace DMS.Services
                        ISNULL(F.CHANGED_BY, F.CREATED_BY) AS CHANGED_BY, ISNULL(F.CHANGED_DT, F.CREATED_DT) AS CHANGED_DT,
                        CASE WHEN EXISTS (SELECT 1 FROM dbo.TB_M_NUMBER_LEVEL_LOG G
                                          WHERE ',' + G.NEW_FORMATS + ',' LIKE '%,' + F.FORMAT_CODE + ',%'
-                                            OR ',' + G.OLD_FORMATS + ',' LIKE '%,' + F.FORMAT_CODE + ',%') THEN 1 ELSE 0 END AS IN_LOG
+                                            OR ',' + G.OLD_FORMATS + ',' LIKE '%,' + F.FORMAT_CODE + ',%')
+                                 OR EXISTS (SELECT 1 FROM dbo.TB_M_NUMBER_CATEGORY_LOG C
+                                            WHERE C.NEW_FORMAT = F.FORMAT_CODE OR C.OLD_FORMAT = F.FORMAT_CODE) THEN 1 ELSE 0 END AS IN_LOG
                 FROM dbo.TB_M_NUMBER_FORMAT F
                 ORDER BY F.IS_BUILTIN DESC, F.SORT_NO, F.FORMAT_CODE")
                 .Select(r => new Format
@@ -95,13 +102,32 @@ namespace DMS.Services
             // a format in use is locked once its levels hold documents, one in the change log once any document
             // exists, and one waiting for its start date always (the schedule still needs it). On a clean system
             // nothing has been issued, so even the built-in formats can still be changed or deleted.
+            // P12: the categories with their own format, and their level
+            var categoryLevel = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < 4; i++)
+                foreach (var c in (levels.LevelCategories[i] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    categoryLevel[c] = i + 1;
+            foreach (var kv in levels.CategoryFormats)
+            {
+                var f = formats.FirstOrDefault(x => x.Code == kv.Value);
+                if (f == null) continue;
+                f.UsedByCategories.Add(kv.Key);
+                f.CategoryLevels.Add(categoryLevel.TryGetValue(kv.Key, out int cl) ? cl : 0);
+            }
             foreach (var f in formats)
             {
                 bool inLog = f.Locked;
-                int docsOnItsLevels = f.UsedBy.Sum(u => levels.LevelDocuments[int.Parse(u.Substring(6)) - 1]);
+                int docsOnItsLevels = f.UsedBy.Sum(u => levels.LevelDocuments[int.Parse(u.Substring(6)) - 1])
+                    + f.UsedByCategories.Sum(c => levels.CategoryDocuments.TryGetValue(c, out int n) ? n : 0);
                 f.Locked = f.ScheduledFor.Count > 0 || docsOnItsLevels > 0 || (inLog && levels.Documents > 0);
             }
-            return formats;
+            // the order sorts itself (2026-12-17, the Order field is gone from the form):
+            // the formats the levels use first, then the active ones, then by name
+            return formats
+                .OrderByDescending(f => f.InUse.Any())
+                .ThenByDescending(f => f.Active)
+                .ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
 
         public static Format Get(DBContext db, string code) => List(db).FirstOrDefault(f => f.Code == code);
@@ -114,7 +140,7 @@ namespace DMS.Services
         public static string Validate(DBContext db, string template, int[] levels)
         {
             template = (template ?? "").Trim();
-            if (template.Length == 0) return "Enter the template.";
+            if (template.Length == 0) return "Add the parts of the number (at least Kode Dokumen and Nomor Urut Dokumen).";
             if (template.Length > 200) return "The template is too long.";
             if (levels == null || levels.Length == 0) return "Choose at least one level.";
 
@@ -130,8 +156,11 @@ namespace DMS.Services
             }
             if (matches.GroupBy(m => m.Groups[1].Value).Any(g => g.Count() > 1))
                 return "Each token may appear once.";
-            if (matches.Count(m => m.Groups[1].Value == "SEQ") != 1) return "The template needs one running number: {SEQ} or {SEQ:4}.";
-            if (!matches.Any(m => m.Groups[1].Value == "CATEGORY")) return "The template needs {CATEGORY}: numbers of different categories must not meet.";
+            // the two parts every number of the QMS guideline QAD/ACU-QPA-03/004 has (2026-12-17: checked here, removable in the builder)
+            if (!matches.Any(m => m.Groups[1].Value == "CATEGORY"))
+                return "Add Kode Dokumen (Document Code): without it numbers of different document types would be the same.";
+            if (matches.Count(m => m.Groups[1].Value == "SEQ") != 1)
+                return "Add Nomor Urut Dokumen (Running Number): without it every document would get the same number.";
 
             string literal = TokenPattern.Replace(template, "|");
             if (literal.Contains('{') || literal.Contains('}')) return "A '{' or '}' outside a token - check the spelling of the tokens.";
@@ -208,15 +237,16 @@ namespace DMS.Services
             bool shapeChanges = m.IsNew || existing.Template != template || !existing.Levels.SequenceEqual(levels);
             if (!m.IsNew && existing.Locked && shapeChanges)
                 return code + " has been used for numbers already given (or is scheduled): its template and levels stay, so those numbers can be traced. Duplicate it to make a new format.";
-            if (!m.IsNew && existing.UsedBy.Concat(existing.ScheduledFor).Any(u => !levels.Contains(int.Parse(u.Substring(6)))))
-                return code + " is in use (" + string.Join(", ", existing.UsedBy.Concat(existing.ScheduledFor)) + "): keep those levels ticked.";
+            if (!m.IsNew && (existing.UsedBy.Concat(existing.ScheduledFor).Any(u => !levels.Contains(int.Parse(u.Substring(6))))
+                             || existing.CategoryLevels.Any(l => l > 0 && !levels.Contains(l))))
+                return code + " is in use (" + string.Join(", ", existing.InUse) + "): keep those levels ticked.";
             if (shapeChanges)
             {
                 string error = Validate(db, template, levels);
                 if (error != null) return error;
-                string normalized = Regex.Replace(template, @"\{SEQ\}", "{SEQ:3}");
-                var twin = List(db).FirstOrDefault(f => f.Code != code && Regex.Replace(f.Template, @"\{SEQ\}", "{SEQ:3}") == normalized);
-                if (twin != null) return "Format " + twin.Code + " (" + twin.Name + ") already has this template.";
+                // two formats may share a template (2026-12-17), e.g. "Level 1 Pedoman" and "Level 2 SIPOCORR" are both
+                // HMMI/xxx/001: the counters go by the number's prefix (with the document code), so they never meet
+
             }
 
             string csv = string.Join(",", levels);
@@ -240,8 +270,8 @@ namespace DMS.Services
         {
             var f = Get(db, code);
             if (f == null) return "Format " + code + " not found.";
-            if (!active && (f.UsedBy.Count > 0 || f.ScheduledFor.Count > 0))
-                return code + " is in use (" + string.Join(", ", f.UsedBy.Concat(f.ScheduledFor)) + "): choose another format there first.";
+            if (!active && f.InUse.Any())
+                return code + " is in use (" + string.Join(", ", f.InUse) + "): choose another format there first.";
             OrgChangeService.Execute(db, "UPDATE dbo.TB_M_NUMBER_FORMAT SET IS_ACTIVE = @A, CHANGED_BY = @U, CHANGED_DT = GETDATE() WHERE FORMAT_CODE = @C",
                 ("@A", active), ("@U", user), ("@C", code));
             return null;
@@ -253,8 +283,8 @@ namespace DMS.Services
         {
             var f = Get(db, code);
             if (f == null) return "Format " + code + " not found.";
-            if (f.UsedBy.Count > 0 || f.ScheduledFor.Count > 0)
-                return code + " is in use (" + string.Join(", ", f.UsedBy.Concat(f.ScheduledFor)) + "): choose another format there first.";
+            if (f.InUse.Any())
+                return code + " is in use (" + string.Join(", ", f.InUse) + "): choose another format there first.";
             if (f.Locked) return code + " has been used for numbers already given: deactivate it instead.";
             OrgChangeService.Execute(db, "DELETE FROM dbo.TB_M_NUMBER_FORMAT WHERE FORMAT_CODE = @C", ("@C", code));
             return null;

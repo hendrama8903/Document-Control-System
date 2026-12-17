@@ -134,13 +134,16 @@ function dnShowMenu($menu, $btn) {
 // ---- Change the format of a level: one full form (2026-12-16) ----
 //  current vs new preview, "Start from" a library format, the parts builder, when it starts and why.
 //  The format belongs to the whole level (every row of the level in the Number grid shows it).
-var npOpenLevel = 1, npBuilder = null;
-var npValidateTimer = null, npValidateSeq = 0;
+var npOpenLevel = 1;
 
-// what the parts are called for people (the codes {COMPANY} ... stay inside)
-var NP_PART_NAMES = { COMPANY: "Company", CATEGORY: "Document type", YEAR: "Year", YY: "Year (2 digits)", MONTH: "Month",
-                      PROCESS: "Process", DIVISION: "Division", DEPARTMENT: "Department", SECTION: "Section", SEQ: "Running number" };
-var NP_REQUIRED = { CATEGORY: true, SEQ: true };          // the server needs them in every format
+// what the parts are called for people (the codes {COMPANY} ... stay inside): the words of the QMS numbering
+// guideline QAD/ACU-QPA-03/004 (2026-12-17); NP_PART_EN = the English name shown next to them
+var NP_PART_NAMES = { COMPANY: "Kode Perusahaan", CATEGORY: "Kode Dokumen", YEAR: "Tahun", YY: "Tahun (2 digit)", MONTH: "Bulan",
+                      PROCESS: "Kelompok Proses", DIVISION: "Kode Divisi", DEPARTMENT: "Kode Departemen", SECTION: "Kode Section/Area",
+                      SEQ: "Nomor Urut Dokumen" };
+var NP_PART_EN = { COMPANY: "Company Code", CATEGORY: "Document Code", YEAR: "Year", YY: "Year, 2 digits", MONTH: "Month",
+                   PROCESS: "Process Group", DIVISION: "Division Code", DEPARTMENT: "Department Code", SECTION: "Section/Area Code",
+                   SEQ: "Running Number" };
 var NP_SEPARATORS = [["/", "/"], ["-", "-"], [".", "."], ["_", "_"], ["", "none"]];
 
 function npLevels() { return $(".np-level-cb:checked").map(function () { return parseInt(this.value, 10); }).get(); }
@@ -156,6 +159,7 @@ function npWords(template) {
 // ---- template <-> parts and separators ----
 function npParse(template) {
     var re = /\{([A-Z]+)(?::(\d+))?\}/g, parts = [], seps = [], last = 0, m, t = template || "";
+    if (!$.trim(t)) return { parts: [], seps: [] };   // every part removed (2026-12-17): an empty builder, checked on save
     while ((m = re.exec(t))) {
         var lit = t.substring(last, m.index);
         if (!parts.length) { if (lit) return null; }
@@ -172,111 +176,148 @@ function npCompose(b) {
     }).join("");
 }
 
-// ---- "Start from": the formats this level can use ----
-function npCardTemplates(level) {
-    var current = npNorm(npState.Templates[level - 1]), seen = {}, list = [];
-    function add(t, isCurrent) {
-        var key = npNorm(t);
-        if (!t || seen[key]) return;
-        seen[key] = true;
-        list.push({ template: t, current: isCurrent });
-    }
-    add(npState.Templates[level - 1], true);
-    npFormats.filter(function (f) { return f.Active && (f.Levels.indexOf(level) >= 0 || npNorm(f.Template) === current); })
-        .forEach(function (f) { add(f.Template, false); });
-    return list;
-}
+// ---- Assign / Change Format: the format is picked from the Library (2026-12-17) ----
+// formats are made and edited in the Library tab only; here the level just chooses one of them
+var npChosen = null;
+// P12 (2026-12-17): the same dialog gives one category its own format (npCategory = "SPR"), null = the whole level
+var npCategory = null;
 
-function npRenderPreset() {
-    var level = npOpenLevel, $sel = $("#npPreset").empty();
-    npCardTemplates(level).forEach(function (c) {
-        $("<option>").val(c.template)
-            .text(npExampleText(c.template, level, npSample(level - 1)) + "  -  " + npWords(c.template) + (c.current ? "  (current)" : ""))
-            .appendTo($sel);
+function npCategoryFormat(cat) { return (npState && npState.CategoryFormats && npState.CategoryFormats[cat]) || null; }
+// the format the dialog changes: the category's own one, or the level's
+function npCurrentCode() { return npCategory ? npCategoryFormat(npCategory) : npState.Formats[npOpenLevel - 1]; }
+// the format a category is numbered with now: its own, else its level's
+function npEffectiveCode(level, cat) { return npCategoryFormat(cat) || npState.Formats[level - 1]; }
+
+// the active formats for the level, the current one first (it stays offered even when made inactive);
+// for a category the level's own format is left out (Unassign gives that one back)
+function npPickList(level) {
+    var cur = npCurrentCode(), levelFmt = npState.Formats[level - 1];
+    var list = npFormats.filter(function (f) {
+        if (npCategory && f.Code === levelFmt) return false;
+        return f.Code === cur || (f.Active && f.Levels.indexOf(level) >= 0);
     });
-    $sel.val(npState.Templates[level - 1] || "");
+    return list.sort(function (a, b) { return (b.Code === cur) - (a.Code === cur); });
 }
 
-// ---- step 2: the builder ----
-function npRenderBuilder() {
-    var $c = $("#npChips").empty(), b = npBuilder;
-    if (!b) {
-        $c.html('<div class="np-empty">This format contains custom text. Use "Edit as text" below.</div>');
-        $("#btn_npAddPart").prop("disabled", true);
+function npRenderPick() {
+    var level = npOpenLevel, cur = npCurrentCode(), $p = $("#npPick").empty(), list = npPickList(level);
+    if (!list.length) {
+        $p.html('<div class="np-empty">The Library has no ' + (npCategory ? "other " : "") + 'active format for Level ' + level + '. Make one in the Library first.</div>');
         return;
     }
-    $("#btn_npAddPart").prop("disabled", false);
-    b.parts.forEach(function (p, i) {
-        var $chip = $('<span class="np-chip">').attr("data-i", i);
-        $chip.append($('<button type="button" class="np-chip-btn np-mv-left" title="Move left">').html('<i class="fa fa-angle-left"></i>').prop("disabled", i === 0));
-        $chip.append($('<span class="np-chip-name">').text(NP_PART_NAMES[p.token] || p.token).attr("title", npTokenMeaning(p.token)));
-        if (p.token === "SEQ") {
-            var $w = $('<select class="np-width-sel" title="Digits of the running number">');
-            for (var w = 1; w <= 6; w++) $w.append($("<option>").val(w).text(w + (w === 1 ? " digit" : " digits")));
-            $chip.append($w.val(p.width));
-        }
-        $chip.append($('<button type="button" class="np-chip-btn np-mv-right" title="Move right">').html('<i class="fa fa-angle-right"></i>').prop("disabled", i === b.parts.length - 1));
-        if (!NP_REQUIRED[p.token]) $chip.append($('<button type="button" class="np-chip-btn np-rm" title="Remove">').html('<i class="fa fa-times"></i>'));
-        else $chip.attr("title", "Every number needs this part");
-        $c.append($chip);
-        if (i < b.parts.length - 1) {
-            var $s = $('<select class="np-sep-sel" title="What is written between the two parts">').attr("data-i", i);
-            NP_SEPARATORS.forEach(function (x) { $s.append($("<option>").val(x[0]).text(x[1])); });
-            $c.append($s.val(b.seps[i]));
-        }
+    list.forEach(function (f) {
+        var $b = $('<button type="button" class="np-pick-item">').attr("data-code", f.Code).toggleClass("selected", f.Code === npChosen);
+        var $t = $('<div class="np-pick-text">');
+        $t.append($('<div class="np-pick-name">').text(f.Name)
+            .append(f.Code === cur ? ' <span class="np-status np-status-applied">Current</span>' : ""));
+        $t.append($('<div class="np-pick-parts">').text(npWords(f.Template)));
+        if (f.Description) $t.append($('<div class="np-pick-desc">').text(f.Description));
+        $b.append('<span class="np-pick-radio"></span>', $t,
+            $('<span class="np-num np-pick-example">').text(npExampleText(f.Template, level, npCategory || npSample(level - 1))));
+        $p.append($b);
     });
 }
 
-function npBuilderChanged() {
-    if (npBuilder) $("#npTemplate").val(npCompose(npBuilder));
-    npRenderBuilder();
-    npRefreshStep2();
-}
-
-function npRefreshStep2() {
-    var tpl = $.trim($("#npTemplate").val()), level = npOpenLevel;
+function npPickChanged(code) {
+    var f = npFormat(code);
+    npChosen = f ? f.Code : null;
+    $("#npTemplate").val(f ? f.Template : "");
+    $("#npPick .np-pick-item").each(function () { $(this).toggleClass("selected", $(this).attr("data-code") === npChosen); });
+    // "Also apply to": only the levels the chosen format is for
+    $(".np-level-cb").each(function () {
+        var l = parseInt(this.value, 10), ok = !!f && f.Levels.indexOf(l) >= 0;
+        if (!ok) $(this).prop("checked", false);
+        $(this).prop("disabled", !ok || l === npOpenLevel)
+            .closest("label").toggleClass("np-disabled", !ok).attr("title", ok ? null : "The chosen format is not for Level " + l);
+    });
     npRenderSummary();
-    $("#npCheck").removeClass("ok bad").html('<i class="fa fa-spinner fa-spin"></i> Checking…');
-    clearTimeout(npValidateTimer);
-    var seq = ++npValidateSeq;
-    npValidateTimer = setTimeout(function () {
-        npValidate(tpl, [level], function (err) {
-            if (seq !== npValidateSeq) return;
-            if (!err && npNorm(tpl) === npNorm(npState.Templates[level - 1])) err = "Same as the current format.";
-            $("#npCheck").toggleClass("bad", !!err).toggleClass("ok", !err)
-                .html(err ? '<i class="fa fa-exclamation-circle"></i> ' + dnEsc(err) : '<i class="fa fa-check-circle"></i> Looks good');
-        });
-    }, 300);
 }
 
-function npValidate(template, levels, done) {
-    $.ajax({ type: "POST", url: dnCfg.urls.validateFormat, dataType: "json", traditional: true, data: { template: template, levels: levels } })
-        .done(function (r) { done(r && r.error ? r.error : null); })
-        .fail(function () { done("The format could not be checked."); });
-}
-
-// the parts not in the number yet, with what each one is
-function npShowAddMenu() {
-    var $m = $("#npAddMenu").empty(), used = {};
-    if (!npBuilder) return;
-    npBuilder.parts.forEach(function (p) { used[p.token] = true; });
-    npTokens.filter(function (t) { return !used[t.token]; }).forEach(function (t) {
-        $('<button type="button" class="np-add-item">').attr("data-token", t.token)
-            .append($("<b>").text(NP_PART_NAMES[t.token] || t.token))
-            .append($("<span>").text(t.meaning + " - e.g. " + t.sample))
-            .appendTo($m);
+// ---- shared by both builders (2026-12-17): every part always on show (click = add), chips dragged into order ----
+// the parts as buttons under the format; a part already in the number is shown ticked and cannot be added twice
+function dnRenderPalette($pal, b, locked) {
+    $pal.empty();
+    if (!b) return;
+    var used = {};
+    b.parts.forEach(function (p) { used[p.token] = true; });
+    npTokens.forEach(function (t) {
+        var inIt = !!used[t.token];
+        $('<button type="button" class="np-pal-item">').attr("data-token", t.token).toggleClass("used", inIt)
+            .prop("disabled", inIt || locked)
+            .attr("title", (inIt ? "Already in the number. " : "") + t.meaning + " - e.g. " + t.sample)
+            .append($('<i class="fa">').addClass(inIt ? "fa-check" : "fa-plus"))
+            .append(document.createTextNode(" " + (NP_PART_NAMES[t.token] || t.token)))
+            .append(NP_PART_EN[t.token] ? $('<span class="np-pal-en">').text("(" + NP_PART_EN[t.token] + ")") : null)
+            .appendTo($pal);
     });
-    if (!$m.children().length) $m.append('<div class="np-empty">All parts are in the number.</div>');
-    $m.toggle();
 }
 
-function npAddPart(token) {
-    var b = npBuilder, n = b.parts.length;
+function dnAddPart(b, token) {
+    var n = b.parts.length;
     var k = n && b.parts[n - 1].token === "SEQ" && token !== "SEQ" ? n - 1 : n;    // before the running number
     b.parts.splice(k, 0, { token: token, width: token === "SEQ" ? 3 : 0 });
     if (n > 0) b.seps.splice(k === n ? n - 1 : k, 0, "/");
-    $("#npAddMenu").hide();
-    npBuilderChanged();
+}
+
+// drag a part to a new place (2026-12-17, pointer based so it shows well):
+//  the part floats under the pointer, its place stays as a dashed gap, the other parts make room at once
+//  (flex "order": chip k at 2k, separator j at 2j+1, so the separators stay where they are). Esc cancels.
+function dnBindChipDrag(chipsSel, getBuilder, isLocked, changed) {
+    var d = null;
+    function chips() { return $(chipsSel).children(".np-chip"); }
+    function layout(order) {   // order[k] = the part shown at place k
+        chips().each(function () { $(this).css("order", 2 * order.indexOf(parseInt($(this).attr("data-i"), 10))); });
+        $(chipsSel).children(".np-sep-sel").each(function () { $(this).css("order", 2 * parseInt($(this).attr("data-i"), 10) + 1); });
+    }
+    function finish(apply) {
+        if (!d) return;
+        var s = d; d = null;
+        $(document).off(".dnchip");
+        if (!s.started) return;
+        s.$ghost.remove();
+        $(chipsSel).removeClass("np-chips-dragging");
+        chips().removeClass("np-placeholder").css("order", "");
+        $(chipsSel).children(".np-sep-sel").css("order", "");
+        $("body").removeClass("np-grabbing");
+        var b = getBuilder();
+        if (apply && b && s.order.join() !== s.start.join()) {
+            b.parts = s.order.map(function (i) { return b.parts[i]; });
+            changed();
+        }
+    }
+    $(chipsSel).on("pointerdown", ".np-chip.np-movable", function (e) {
+        if (e.button !== 0 || $(e.target).closest("select, button").length || isLocked() || !getBuilder()) return;
+        e.preventDefault();
+        var $chip = $(this), n = chips().length, start = [];
+        for (var k = 0; k < n; k++) start.push(k);
+        d = { $chip: $chip, from: parseInt($chip.attr("data-i"), 10), x: e.clientX, y: e.clientY, started: false, start: start, order: start.slice() };
+        $(document).on("pointermove.dnchip", function (ev) {
+            if (!d) return;
+            if (!d.started) {
+                if (Math.abs(ev.clientX - d.x) + Math.abs(ev.clientY - d.y) < 5) return;
+                var r = d.$chip[0].getBoundingClientRect();
+                d.dx = d.x - r.left; d.dy = d.y - r.top;
+                d.$ghost = d.$chip.clone().addClass("np-chip-ghost").css({ width: r.width, height: r.height }).appendTo("body");
+                d.$chip.addClass("np-placeholder");
+                $(chipsSel).addClass("np-chips-dragging");
+                $("body").addClass("np-grabbing");
+                d.started = true;
+            }
+            d.$ghost.css({ left: ev.clientX - d.dx, top: ev.clientY - d.dy });
+            // the new place = how many of the other parts are before the pointer (row by row, then left to right)
+            var place = 0;
+            chips().not(d.$chip).each(function () {
+                var r = this.getBoundingClientRect();
+                if (ev.clientY > r.bottom || (ev.clientY >= r.top && ev.clientX > r.left + r.width / 2)) place++;
+            });
+            var order = d.start.filter(function (i) { return i !== d.from; });
+            order.splice(place, 0, d.from);
+            if (order.join() !== d.order.join()) { d.order = order; layout(order); }
+        });
+        $(document).on("pointerup.dnchip", function () { finish(true); });
+        $(document).on("pointercancel.dnchip", function () { finish(false); });
+        $(document).on("keydown.dnchip", function (ev) { if (ev.key === "Escape") finish(false); });
+    });
 }
 
 // ---- step 3: when + summary ----
@@ -285,11 +326,18 @@ function npEffectiveValue() {
 }
 
 function npRenderSummary() {
+    if (npCategory) { npRenderCategorySummary(); return; }
     var levels = npLevels(), first = levels[0] || npOpenLevel, template = $.trim($("#npTemplate").val());
     var effective = npEffectiveValue(), later = npIsLater(effective);
     var docs = levels.reduce(function (s, l) { return s + (npState.LevelDocuments[l - 1] || 0); }, 0);
-    var oldEx = npExampleText(npState.Templates[first - 1], first, npSample(first - 1));
-    $("#npCmpOld").html('<span class="np-num">' + dnEsc(oldEx) + '</span>');
+    var oldTpl = npState.Templates[first - 1];
+    $("#npCmpOld").html(oldTpl ? '<span class="np-num">' + dnEsc(npExampleText(oldTpl, first, npSample(first - 1))) + '</span>'
+                               : '<span class="np-kind">Not assigned</span>');
+    if (!template) {
+        $("#npCmpNew").html('<span class="np-kind">Choose a format below</span>');
+        $("#npSummary").empty();
+        return;
+    }
     $("#npCmpNew").html(npExampleHtml(template, first, npSample(first - 1)));
 
     var lv = levels.map(function (l) { return "Level " + l; }).join(", ");
@@ -303,33 +351,62 @@ function npRenderSummary() {
     $("#btn_npSave").html(later ? '<i class="fa fa-clock-o"></i> Schedule' : '<i class="fa fa-save"></i> Save');
 }
 
+// a category's own format: at once, for that category only
+function npRenderCategorySummary() {
+    var level = npOpenLevel, cat = npCategory, template = $.trim($("#npTemplate").val());
+    var oldCode = npEffectiveCode(level, cat), oldF = npFormat(oldCode);
+    $("#npCmpOld").html(oldF ? '<span class="np-num">' + dnEsc(npExampleText(oldF.Template, level, cat)) + '</span>'
+        + '<div class="np-kind">' + (npCategoryFormat(cat) ? "Own format" : "Level " + level + " format") + '</div>'
+        : '<span class="np-kind">Not assigned</span>');
+    if (!template) { $("#npCmpNew").html('<span class="np-kind">Choose a format below</span>'); $("#npSummary").empty(); return; }
+    $("#npCmpNew").html(npExampleHtml(template, level, cat));
+    var docs = (npState.CategoryDocuments && npState.CategoryDocuments[cat]) || 0;
+    var items = ["New <b>" + dnEsc(cat) + "</b> documents <b>from today</b> are numbered like <span class='np-num'>"
+        + dnEsc(npExampleText(template, level, cat)) + "</span>."];
+    items.push("The other categories of Level " + level + " keep the level's format.");
+    if (docs > 0) items.push("The <b>" + docs + "</b> " + dnEsc(cat) + " document(s) already issued keep their numbers.");
+    items.push("To number " + dnEsc(cat) + " like the rest of the level again, use <b>Unassign Format</b> on its row.");
+    $("#npSummary").html(items.map(function (x) { return "<li>" + x + "</li>"; }).join(""));
+    $("#btn_npSave").html('<i class="fa fa-save"></i> Save');
+}
+
 function npIsLater(dateText) { return !!dateText && dateText > moment().format("YYYY-MM-DD"); }
 
-// ---- open / next / back / save ----
-function npOpen(level) {
+// ---- open / save ----
+// category (P12): give that category its own format instead of changing the whole level
+function npOpen(level, category) {
     if (!npState) return;
     npOpenLevel = level;
-    var current = npState.Templates[level - 1] || "";
-    $("#npFormTitle").text("Change Format - Level " + level);
-    $("#npFormSub").text("Change the parts, see the new number, then choose when it starts");
-    $("#npTemplate").val(current);
-    npBuilder = npParse(current);
+    npCategory = category || null;
+    $(".np-level-only").toggle(!npCategory);
+    var cur = npCurrentCode();
+    if (npCategory) {
+        $("#npFormTitle").text("Category Format - " + npCategory + " (Level " + level + ")");
+        $("#npFormSub").text("Number " + npCategory + " differently from the rest of Level " + level);
+    } else {
+        $("#npFormTitle").text((cur ? "Change Format - Level " : "Assign Format - Level ") + level);
+        $("#npFormSub").text("Choose a format from the Library, then when it starts");
+    }
     $(".np-level-cb").each(function () { $(this).prop("checked", parseInt(this.value, 10) === level); });
+    // a level without a format (Unassign Format) starts on the first format offered for it
+    npChosen = cur || ((npPickList(level)[0] || {}).Code) || null;
     $("#npReason").val("");
     $("input[name=npWhen][value=today]").prop("checked", true);
     $("#npEffective").val(moment().add(1, "days").format("YYYY-MM-DD")).prop("disabled", true)
         .attr("min", moment().add(1, "days").format("YYYY-MM-DD")).attr("max", moment().add(2, "years").format("YYYY-MM-DD"));
-    $("#npAddMenu").hide();
-    npRenderPreset();
-    npRenderBuilder();
-    npRefreshStep2();
+    npRenderPick();
+    npPickChanged(npChosen);
     $("#modalNpForm").modal("show");
 }
 
 function npSave() {
-    var levels = npLevels(), template = $.trim($("#npTemplate").val());
-    if (npNorm(template) === npNorm(npState.Templates[npOpenLevel - 1]) && levels.length <= 1) {
-        showErrorMesgGrowl("Same as the current format: change a part first."); return;
+    if (npCategory) { npSaveCategory(); return; }
+    var levels = npLevels();
+    if (!npChosen) { showErrorMesgGrowl("Choose a format from the Library."); return; }
+    var formats = npState.Formats.map(function (c) { return c || ""; });
+    levels.forEach(function (l) { formats[l - 1] = npChosen; });
+    if (formats.join() === npState.Formats.map(function (c) { return c || ""; }).join()) {
+        showErrorMesgGrowl("This is already the format of the level: choose another one."); return;
     }
     var reason = $.trim($("#npReason").val());
     var effective = npEffectiveValue();
@@ -340,8 +417,8 @@ function npSave() {
     if (reason.length < 5) { showErrorMesgGrowl("Give the reason for the change."); $("#npReason").focus(); return; }
     var later = npIsLater(effective);
     var $btn = $("#btn_npSave").prop("disabled", true);
-    $.ajax({ type: "POST", url: dnCfg.urls.saveLevelTemplate, dataType: "json", traditional: true,
-             data: { levels: levels, template: template, reason: reason, effectiveDate: effective } })
+    $.ajax({ type: "POST", url: dnCfg.urls.saveLevelFormats, dataType: "json", traditional: true,
+             data: { formats: formats, reason: reason, effectiveDate: effective } })
         .done(function (r) {
             if (r && r.status === true) { showSuccessMesgGrowl(r.message); $("#modalNpForm").modal("hide"); npLoad(); }
             else showErrorMesgGrowl((r && r.message) || "Could not save.");
@@ -410,14 +487,23 @@ function fmInitGrid() {
         columns: [
             dnNoColumn(),
             { dataField: "Code", caption: "Code", fixed: true, fixedPosition: "left" },
-            { dataField: "Name", caption: "Format Name" },
+            {
+                // the description under the name (2026-12-17), so the note is seen without opening the format
+                dataField: "Name", caption: "Format Name", minWidth: 200,
+                calculateFilterExpression: function (text) { return [["Name", "contains", text], "or", ["Description", "contains", text]]; },
+                cellTemplate: function (c, o) {
+                    $('<div class="fm-name">').text(o.value || "").appendTo(c);
+                    if (o.data.Description) $('<div class="fm-desc">').text(o.data.Description).attr("title", o.data.Description).appendTo(c);
+                }
+            },
+            { dataField: "Description", caption: "Description", visible: false },
             { dataField: "Template", caption: "Format" },
             { caption: "Example", calculateCellValue: function (f) { return npExampleText(f.Template, f.Levels[0] || 3); } },
             { dataField: "Levels", caption: "Levels", alignment: "center", calculateCellValue: function (f) { return (f.Levels || []).map(function (l) { return "L" + l; }).join(", "); } },
             {
                 caption: "Used By",
                 calculateCellValue: function (f) {
-                    var list = f.UsedBy.concat(f.ScheduledFor.map(function (u) { return u + " (scheduled)"; }));
+                    var list = f.UsedBy.concat(f.ScheduledFor.map(function (u) { return u + " (scheduled)"; })).concat(f.UsedByCategories || []);
                     return list.length ? list.join(", ") : "Not used";
                 }
             },
@@ -434,12 +520,17 @@ function fmRowMenu($btn, f) {
     if (dnCfg.canPattern) {
         $menu.append(menuItem("dp-menu-edit", "fa-pencil", f.Locked ? "Edit name" : "Edit", function () { fmOpen(f, false); }));
         $menu.append(menuItem("dp-menu-edit", "fa-files-o", "Duplicate", function () { fmOpen(f, true); }));
-        var inUse = f.UsedBy.length > 0 || f.ScheduledFor.length > 0;
+        var inUse = f.UsedBy.length > 0 || f.ScheduledFor.length > 0 || (f.UsedByCategories || []).length > 0;
         if (!f.Active || !inUse) {
             $menu.append('<li class="divider"></li>');
             $menu.append(menuItem("dp-menu-edit", "fa-power-off", f.Active ? "Deactivate" : "Activate", function () { fmToggle(f); }));
         }
         if (!f.Locked && !inUse) $menu.append(menuItem("dp-menu-delete", "fa-trash-o", "Delete", function () { fmDelete(f); }));
+        // why there is no Delete (2026-12-17), so nobody has to guess
+        var why = inUse ? "In use by " + f.UsedBy.concat(f.ScheduledFor).concat(f.UsedByCategories || []).join(", ")
+                          + ": Unassign it there (Number tab) first, then it can be deleted."
+                : f.Locked ? "Numbers have been given with it: it can only be deactivated." : "";
+        if (why) $menu.append('<li class="divider"></li>', $('<li class="nc-menu-note">').append($('<i class="fa fa-info-circle">'), $("<span>").text(why)));
     } else {
         $menu.append(menuItem("dp-menu-edit", "fa-eye", "View", function () { fmOpen(f, false); }));
     }
@@ -450,20 +541,28 @@ function fmRowMenu($btn, f) {
 function fmOpen(f, duplicate) {
     var isNew = !f || duplicate;
     fmEditing = isNew ? null : f;
+    fmClearErrors();
     var locked = !isNew && f.Locked;
     $("#fmTitle").text(isNew ? (duplicate ? "Duplicate Format" : "New Format") : (dnCfg.canPattern ? "Edit Format - " : "Format - ") + f.Code);
     $("#fmCode").val(isNew ? (duplicate ? (f.Code + "_2").substring(0, 20) : "") : f.Code).prop("disabled", !isNew);
     $("#fmName").val(f ? (duplicate ? f.Name + " (copy)" : f.Name) : "");
     $("#fmTemplate").val(f ? f.Template : "{COMPANY}/{CATEGORY}/{SEQ:3}").prop("disabled", locked);
-    $("#fmDescription").val(f ? (f.Description || "") : "");
-    $("#fmSortNo").val(f ? (duplicate ? 100 : f.SortNo) : 100);
     $(".fm-level").each(function () { $(this).prop("checked", f ? f.Levels.indexOf(parseInt(this.value, 10)) >= 0 : true).prop("disabled", locked); });
+    // the document types of each level under its name on the card
+    // the document types of each level: a count on the card, the list in a tooltip on hover
+    $(".fm-level-tip").each(function () {
+        var level = parseInt($(this).attr("data-level"), 10);
+        var cats = ((npState && npState.LevelCategories[level - 1]) || "").split(",").map($.trim).filter(Boolean);
+        var $tip = $(this).empty().append($('<span class="fm-tip-title">').text("Document types of Level " + level));
+        if (cats.length) $tip.append($('<span class="fm-tip-list">').append(cats.map(function (c) { return $('<span class="fm-tip-code">').text(c); })));
+        else $tip.append($('<span class="fm-tip-empty">').text("No active document type"));
+        $(".fm-level-count[data-level=" + level + "]").text(cats.length + " type" + (cats.length === 1 ? "" : "s"));
+    });
     fmLockedForm = locked;
     fmBuilder = npParse($("#fmTemplate").val());
-    $("#fmAddMenu").hide();
     fmRenderBuilder();
     $("#fmLocked").toggle(locked).find("span").text(locked
-        ? "Numbers have been given with this format (" + (f.UsedBy.concat(f.ScheduledFor).join(", ") || "earlier changes") + ")"
+        ? "Numbers have been given with this format (" + (f.UsedBy.concat(f.ScheduledFor).concat(f.UsedByCategories || []).join(", ") || "earlier changes") + ")"
           + ": its template and levels stay, so they can be traced. Duplicate it to make a variant." : "");
     $("#btn_fmSave").toggle(dnCfg.canPattern);
     fmRefreshPreview();
@@ -495,23 +594,24 @@ var fmBuilder = null, fmLockedForm = false;
 
 function fmRenderBuilder() {
     var $c = $("#fmChips").empty(), b = fmBuilder, locked = fmLockedForm;
-    $("#btn_fmAddPart").prop("disabled", !b || locked || !dnCfg.canPattern);
+    dnRenderPalette($("#fmPalette"), b, locked || !dnCfg.canPattern);
     if (!b) {
         $c.html('<div class="np-empty">This format contains custom text. Use "Edit as text" below.</div>');
         return;
     }
+    if (!b.parts.length) { $c.html('<div class="np-empty">Empty. Click the parts below to build the number.</div>'); return; }
+    var canDrag = !locked && dnCfg.canPattern && b.parts.length > 1;
     b.parts.forEach(function (p, i) {
-        var $chip = $('<span class="np-chip">').attr("data-i", i);
-        $chip.append($('<button type="button" class="np-chip-btn fm-mv-left" title="Move left">').html('<i class="fa fa-angle-left"></i>').prop("disabled", locked || i === 0));
-        $chip.append($('<span class="np-chip-name">').text(NP_PART_NAMES[p.token] || p.token).attr("title", npTokenMeaning(p.token)));
+        var $chip = $('<span class="np-chip">').attr("data-i", i).toggleClass("np-movable", canDrag);
+        if (canDrag) $chip.append('<span class="np-grip" title="Drag to move"><i class="fa fa-ellipsis-v"></i><i class="fa fa-ellipsis-v"></i></span>');
+        $chip.append($('<span class="np-chip-name">').text(NP_PART_NAMES[p.token] || p.token).attr("title", (NP_PART_EN[p.token] ? NP_PART_EN[p.token] + ": " : "") + npTokenMeaning(p.token)));
         if (p.token === "SEQ") {
             var $w = $('<select class="np-width-sel fm-width-sel" title="Digits of the running number">').prop("disabled", locked);
-            for (var w = 1; w <= 6; w++) $w.append($("<option>").val(w).text(w + (w === 1 ? " digit" : " digits")));
+            for (var w = 1; w <= 6; w++) $w.append($("<option>").val(w).text(w + " digit"));
             $chip.append($w.val(p.width));
         }
-        $chip.append($('<button type="button" class="np-chip-btn fm-mv-right" title="Move right">').html('<i class="fa fa-angle-right"></i>').prop("disabled", locked || i === b.parts.length - 1));
-        if (!NP_REQUIRED[p.token]) $chip.append($('<button type="button" class="np-chip-btn fm-rm" title="Remove">').html('<i class="fa fa-times"></i>').prop("disabled", locked));
-        else $chip.attr("title", "Every number needs this part");
+        // every part can be removed (2026-12-17); the check says what is missing (Kode Dokumen / Nomor Urut Dokumen)
+        $chip.append($('<button type="button" class="np-chip-btn fm-rm" title="Remove">').html('<i class="fa fa-times"></i>').prop("disabled", locked));
         $c.append($chip);
         if (i < b.parts.length - 1) {
             var $s = $('<select class="np-sep-sel fm-sep-sel" title="What is written between the two parts">').attr("data-i", i).prop("disabled", locked);
@@ -523,31 +623,51 @@ function fmRenderBuilder() {
 
 function fmBuilderChanged() {
     if (fmBuilder) $("#fmTemplate").val(npCompose(fmBuilder));
+    fmClearErrors("format");
     fmRenderBuilder();
     fmRefreshPreview();
 }
 
-function fmShowAddMenu() {
-    var $m = $("#fmAddMenu").empty(), used = {};
-    if (!fmBuilder) return;
-    fmBuilder.parts.forEach(function (p) { used[p.token] = true; });
-    npTokens.filter(function (t) { return !used[t.token]; }).forEach(function (t) {
-        $('<button type="button" class="np-add-item">').attr("data-token", t.token)
-            .append($("<b>").text(NP_PART_NAMES[t.token] || t.token))
-            .append($("<span>").text(t.meaning + " - e.g. " + t.sample))
-            .appendTo($m);
+// ---- the field that is wrong is marked red with its message under it (2026-12-17) ----
+var FM_FIELDS = { code: "#fmCode", name: "#fmName", format: "#fmChips", levels: ".fm-levels" };
+
+function fmClearErrors(field) {
+    var keys = field ? [field] : Object.keys(FM_FIELDS);
+    keys.forEach(function (k) {
+        var $f = $("#modalFmForm").find(FM_FIELDS[k]);
+        $f.removeClass("fm-invalid");
+        $f.next(".fm-error").remove();
     });
-    if (!$m.children().length) $m.append('<div class="np-empty">All parts are in the number.</div>');
-    $m.toggle();
 }
 
-function fmAddPart(token) {
-    var b = fmBuilder, n = b.parts.length;
-    var k = n && b.parts[n - 1].token === "SEQ" && token !== "SEQ" ? n - 1 : n;    // before the running number
-    b.parts.splice(k, 0, { token: token, width: token === "SEQ" ? 3 : 0 });
-    if (n > 0) b.seps.splice(k === n ? n - 1 : k, 0, "/");
-    $("#fmAddMenu").hide();
-    fmBuilderChanged();
+function fmFieldError(field, msg) {
+    var $f = $("#modalFmForm").find(FM_FIELDS[field]);
+    fmClearErrors(field);
+    $f.addClass("fm-invalid").after($('<div class="fm-error">').append('<i class="fa fa-exclamation-circle"></i> ', $("<span>").text(msg)));
+}
+
+// which field a message of the server is about
+function fmErrorField(msg) {
+    var m = String(msg || "");
+    if (/^Code\b|^Code:|already exists/i.test(m)) return "code";
+    if (/^Name\b/i.test(m)) return "name";
+    if (/level/i.test(m) && !/\{|Kode|Nomor|part|template|token|separator/i.test(m)) return "levels";
+    return "format";
+}
+
+// what the form can tell before asking the server
+function fmCheckForm(data) {
+    var errors = {};
+    if (!data.Code) errors.code = "Code is required.";
+    else if (!/^[A-Z0-9_]{2,20}$/.test(data.Code)) errors.code = "Code: 2-20 capital letters, digits or _.";
+    if (!data.Name) errors.name = "Name is required.";
+    var b = npParse(data.Template);
+    var tokens = b ? b.parts.map(function (p) { return p.token; }) : [];
+    if (!data.Template) errors.format = "Add the parts of the number (at least Kode Dokumen and Nomor Urut Dokumen).";
+    else if (b && tokens.indexOf("CATEGORY") < 0) errors.format = "Add Kode Dokumen (Document Code).";
+    else if (b && tokens.indexOf("SEQ") < 0) errors.format = "Add Nomor Urut Dokumen (Running Number).";
+    if (!data.Levels.length) errors.levels = "Tick at least one level.";
+    return errors;
 }
 
 function fmSave() {
@@ -556,16 +676,29 @@ function fmSave() {
         Code: $.trim($("#fmCode").val()).toUpperCase(),
         Name: $.trim($("#fmName").val()),
         Template: $.trim($("#fmTemplate").val()),
-        Description: $.trim($("#fmDescription").val()),
+        Description: fmEditing ? (fmEditing.Description || "") : "",   // no Description field any more (2026-12-17): an edit keeps it
         Levels: fmLevels(),
-        SortNo: parseInt($("#fmSortNo").val(), 10) || 100
+        // no Order field any more (2026-12-17): the Library sorts itself (in use first, then by name)
+        SortNo: fmEditing ? fmEditing.SortNo : 100
     };
-    if (!data.Code || !data.Name) { showErrorMesgGrowl("Code and Name are required."); return; }
+    fmClearErrors();
+    var errors = data.IsNew || !fmLockedForm ? fmCheckForm(data) : fmCheckForm($.extend({}, data, { Template: "{CATEGORY}{SEQ}", Levels: [1] }));
+    var keys = Object.keys(errors);
+    if (keys.length) {
+        keys.forEach(function (k) { fmFieldError(k, errors[k]); });
+        $("#modalFmForm").find(FM_FIELDS[keys[0]]).first().each(function () { this.scrollIntoView({ block: "center", behavior: "smooth" }); if (this.focus) this.focus(); });
+        showErrorMesgGrowl("Check the fields marked red.");
+        return;
+    }
     var $btn = $("#btn_fmSave").prop("disabled", true);
     $.ajax({ type: "POST", url: dnCfg.urls.saveFormat, dataType: "json", data: data })
         .done(function (r) {
             if (r && r.status === true) { showSuccessMesgGrowl(r.message); $("#modalFmForm").modal("hide"); npLoad(); }
-            else showErrorMesgGrowl((r && r.message) || "Could not save.");
+            else {
+                var msg = (r && r.message) || "Could not save.";
+                if (r && r.message) fmFieldError(fmErrorField(msg), msg);
+                showErrorMesgGrowl(msg);
+            }
         })
         .fail(function () { showErrorMesgGrowl("Could not save."); })
         .always(function () { $btn.prop("disabled", false); });
@@ -603,11 +736,14 @@ function ncLoad() {
         var s = npState;
         ncRows = ((r && r.status === true && r.data) || []).map(function (c) {
             var i = c.Level ? c.Level - 1 : -1;
-            c.Format = s && i >= 0 ? s.Formats[i] : "";
-            c.FormatName = c.Format ? npFormatName(c.Format) : "-";
-            c.Template = s && i >= 0 ? s.Templates[i] : "";
+            // P12: a category with its own format shows that one, the rest their level's
+            c.OwnFormat = s && i >= 0 && c.Category ? npCategoryFormat(c.Category) : null;
+            c.Format = c.OwnFormat || (s && i >= 0 ? s.Formats[i] : "");
+            c.FormatName = c.Format ? npFormatName(c.Format) : (c.Level ? "Not assigned" : "-");
+            var f = c.OwnFormat ? npFormat(c.OwnFormat) : null;
+            c.Template = f ? f.Template : (s && i >= 0 ? s.Templates[i] : "");
             c.Example = c.Template ? npExampleText(c.Template, c.Level, c.Category || npSample(i)) : "";
-            c.Scheduled = s && i >= 0 && s.ScheduledLogId && s.ScheduledFormats && s.ScheduledFormats[i] && s.ScheduledFormats[i] !== s.Formats[i]
+            c.Scheduled = !c.OwnFormat && s && i >= 0 && s.ScheduledLogId && s.ScheduledFormats && s.ScheduledFormats[i] && s.ScheduledFormats[i] !== s.Formats[i]
                 ? "From " + dnDate(s.ScheduledDate) + ": " + npExampleOfCode(s.ScheduledFormats[i], c.Level) : "";
             return c;
         });
@@ -618,6 +754,20 @@ function ncLoad() {
     }).fail(function () { showErrorMesgGrowl("The counters could not be loaded."); });
 }
 
+function ncStatus(r) {
+    if (r.Level && !r.Format) return "No format";
+    return r.HasCounter ? "In use" : "Not used yet";
+}
+
+// why a row has nothing to delete, said in the menu (2026-12-17) instead of leaving people looking for a Delete
+function ncRowNote(row) {
+    if (row.HasCounter) return "";
+    var s = "No counter yet: it is made by the first document of " + (row.Category || "this type") + ".";
+    s += " To remove this row, deactivate " + (row.Category || "the type") + " in Master Data > Document Category.";
+    if (row.Level && !row.Format) s = "Level " + row.Level + " has no format: assign one before documents can be numbered. " + s;
+    return s;
+}
+
 function ncTicked() { return ncGridReady ? $("#ncGrid").dxDataGrid("instance").getSelectedRowsData()[0] : null; }
 
 // the toolbar acts on the ticked row; what a row allows decides which buttons are on
@@ -625,6 +775,12 @@ function ncCan(row) {
     var waiting = !!(npState && npState.ScheduledLogId);
     return {
         format: !!row && !!row.Level && !waiting,
+        // release the level's format: only while the level has no documents
+        // on a row with its own format (P12) Unassign releases that one; else the level's
+        unassign: !!row && !!row.Level && (!!row.OwnFormat
+            || (!waiting && !!npState.Formats[row.Level - 1] && npState.LevelDocuments[row.Level - 1] === 0)),
+        // P12: give the row's category its own format
+        own: !!row && !!row.Level && !!row.Category,
         setNumber: !!row && row.HasCounter,
         reset: !!row && row.HasCounter && row.LastNo > row.HighestUsed,
         del: !!row && row.HasCounter && row.Documents === 0,
@@ -635,11 +791,18 @@ function ncUpdateButtons() {
     var row = ncTicked(), can = ncCan(row), waiting = !!(npState && npState.ScheduledLogId);
     $("#btn_npChange").prop("disabled", !can.format)
         .attr("title", waiting ? "A change is already scheduled: cancel it first" : "Changes the format of the whole level");
+    $("#btn_npUnassign").prop("disabled", !can.unassign)
+        .attr("title", row && row.OwnFormat ? "Release the own format of " + row.Category
+            : row && row.Level && !can.unassign && npState && npState.LevelDocuments[row.Level - 1] > 0
+            ? "The level has documents: use Change Format" : row && row.Level ? "Release the format of Level " + row.Level : null);
+    $("#btn_npOwn").prop("disabled", !can.own)
+        .attr("title", row && row.Category ? "Number " + row.Category + " differently from the rest of Level " + row.Level : null);
     $("#ncSetNumber").prop("disabled", !can.setNumber);
     $("#ncReset").prop("disabled", !can.reset)
         .attr("title", row && row.HasCounter && !can.reset ? "The last number is already the lowest a document allows" : null);
     $("#ncDelete").prop("disabled", !can.del)
-        .attr("title", row && row.HasCounter && !can.del ? "Documents carry this prefix: it cannot be deleted" : null);
+        .attr("title", row && row.HasCounter && !can.del ? "Documents carry this prefix: it cannot be deleted"
+            : row && !row.HasCounter ? "No counter yet. To remove the row, deactivate the type in Document Category" : null);
     $("#ncHistory").prop("disabled", !can.history);
 }
 
@@ -669,7 +832,26 @@ function ncInitGrid() {
                 calculateCellValue: function (r) { return r.Level ? "Level " + r.Level : "Not used yet"; }
             },
             { dataField: "Category", caption: "Document Type", alignment: "center", width: 120 },
-            { dataField: "FormatName", caption: "Format", width: 170 },
+            {
+                dataField: "FormatName", caption: "Format", width: 170,
+                cellTemplate: function (c, o) {
+                    if (o.data.Level && !o.data.Format) $('<span class="nc-no-format">').text("Not assigned").appendTo(c);
+                    else c.text(o.value || "");
+                    // P12: where the format comes from
+                    if (o.data.Level && o.data.Format)
+                        $('<div class="nc-fmt-src">').toggleClass("own", !!o.data.OwnFormat)
+                            .text(o.data.OwnFormat ? "Own format of " + o.data.Category : "Level " + o.data.Level + " format").appendTo(c);
+                }
+            },
+            {
+                // what a row is, in one word (2026-12-17): a row without a counter is only a document type that has not numbered yet
+                caption: "Status", alignment: "center", width: 120,
+                calculateCellValue: ncStatus,
+                cellTemplate: function (c, o) {
+                    var css = { "No format": "np-status-scheduled", "In use": "np-status-applied" }[o.value] || "nc-status-idle";
+                    $('<span class="np-status">').addClass(css).text(o.value).appendTo(c);
+                }
+            },
             { dataField: "Example", caption: "Number Example" },
             { dataField: "LastNo", caption: "Last Number", alignment: "center", dataType: "number", width: 110 },
             { dataField: "NextNumber", caption: "Next Number" },
@@ -695,13 +877,30 @@ function ncInitGrid() {
 function ncRowMenu($btn, row) {
     var $menu = buildRowActionMenu(), can = ncCan(row);
     $menu.empty();
-    if (dnCfg.canPattern && can.format) $menu.append(menuItem("dp-menu-edit", "fa-sliders", "Change Format", function () { npOpen(row.Level); }));
+    var levelHasFmt = !!(row.Level && npState.Formats[row.Level - 1]);
+    if (row.OwnFormat) {
+        // P12: a row with its own format is changed and released on its own (the level is not touched)
+        if (dnCfg.canPattern) {
+            $menu.append(menuItem("dp-menu-edit", "fa-sliders", "Change " + row.Category + " Format", function () { npOpen(row.Level, row.Category); }));
+            $menu.append(menuItem("dp-menu-delete", "fa-chain-broken", "Unassign " + row.Category + " Format", function () { npUnassignOpen(row); }));
+        }
+    } else {
+        if (dnCfg.canPattern && can.format) $menu.append(menuItem("dp-menu-edit", "fa-sliders", (levelHasFmt ? "Change" : "Assign") + " Level " + row.Level + " Format", function () { npOpen(row.Level); }));
+        if (dnCfg.canPattern && can.unassign) $menu.append(menuItem("dp-menu-delete", "fa-chain-broken", "Unassign Level " + row.Level + " Format", function () { npUnassignOpen(row); }));
+        if (dnCfg.canPattern && can.own) $menu.append(menuItem("dp-menu-edit", "fa-tag", "Own Format for " + row.Category, function () { npOpen(row.Level, row.Category); }));
+    }
+    if (can.own) $menu.append(menuItem("dp-menu-edit", "fa-history", row.Category + " Format History", function () { npCategoryLogOpen(row); }));
     if ((dnCfg.canEdit || dnCfg.canReset) && can.setNumber) $menu.append(menuItem("dp-menu-edit", "fa-pencil-square-o", "Set Number", function () { ncOpen(row, false); }));
     if (dnCfg.canReset && can.reset) $menu.append(menuItem("dp-menu-edit", "fa-undo", "Reset Counter", function () { ncOpen(row, true); }));
     if (dnCfg.canDelete && can.del) $menu.append(menuItem("dp-menu-delete", "fa-trash-o", "Delete Counter", function () { ncDeleteOpen(row); }));
     if (can.history) {
         if ($menu.children().length) $menu.append('<li class="divider"></li>');
         $menu.append(menuItem("dp-menu-edit", "fa-history", "Counter History", function () { ncShowLog(row); }));
+    }
+    var note = ncRowNote(row);
+    if (note) {
+        if ($menu.children().length) $menu.append('<li class="divider"></li>');
+        $menu.append($('<li class="nc-menu-note">').append($('<i class="fa fa-info-circle">'), $("<span>").text(note)));
     }
     if (!$menu.children().length) { showErrorMesgGrowl("Nothing can be done on this row now."); return; }
     dnShowMenu($menu, $btn);
@@ -773,27 +972,104 @@ function ncSave() {
     else go();
 }
 
-// Delete Counter: only when no document carries the prefix (the server checks it again)
-function ncDeleteOpen(row) {
-    ncEditing = row;
-    $("#ncDelTitle").text("Delete Counter - " + row.Code.replace(/\{#(\d)\}/, function (m, n) { return new Array(parseInt(n, 10) + 1).join("#"); }));
-    $("#ncDelWarn span").text("The counter (now at " + row.LastNo + ") is removed. The next document of this prefix starts again at "
-        + ncCompose(row.Code, 1) + ". This cannot be undone.");
+// One dialog for a change that needs only a reason (Delete Counter, Unassign Format).
+// o: { title, sub, icon, warn, button, url, data (the reason is added), done }
+var dnReasonTask = null;
+function dnAskReason(o) {
+    dnReasonTask = o;
+    $("#ncDelTitle").text(o.title);
+    $("#ncDelSub").text(o.sub);
+    $("#ncDelIcon").attr("class", "fa " + o.icon);
+    $("#ncDelWarn span").text(o.warn);
     $("#ncDelReason").val("");
+    $("#btn_ncDelete").html('<i class="fa ' + o.icon + '"></i> ' + dnEsc(o.button));
     $("#modalNcDelete").modal("show");
 }
 
-function ncDeleteSave() {
-    var reason = $.trim($("#ncDelReason").val());
-    if (reason.length < 5) { showErrorMesgGrowl("Give the reason for the delete."); $("#ncDelReason").focus(); return; }
+function dnReasonSave() {
+    var o = dnReasonTask, reason = $.trim($("#ncDelReason").val());
+    if (!o) return;
+    if (reason.length < 5) { showErrorMesgGrowl("Give the reason for the change."); $("#ncDelReason").focus(); return; }
     var $btn = $("#btn_ncDelete").prop("disabled", true);
-    $.ajax({ type: "POST", url: dnCfg.urls.counterDelete, dataType: "json", data: { type: ncEditing.Type, code: ncEditing.Code, reason: reason } })
+    $.ajax({ type: "POST", url: o.url, dataType: "json", data: $.extend({}, o.data, { reason: reason }) })
         .done(function (r) {
-            if (r && r.status === true) { showSuccessMesgGrowl(r.message); $("#modalNcDelete").modal("hide"); ncLoad(); }
-            else showErrorMesgGrowl((r && r.message) || "Could not delete.");
+            if (r && r.status === true) { showSuccessMesgGrowl(r.message); $("#modalNcDelete").modal("hide"); o.done(); }
+            else showErrorMesgGrowl((r && r.message) || "Could not save.");
         })
-        .fail(function () { showErrorMesgGrowl("Could not delete."); })
+        .fail(function () { showErrorMesgGrowl("Could not save."); })
         .always(function () { $btn.prop("disabled", false); });
+}
+
+// Delete Counter: only when no document carries the prefix (the server checks it again)
+function ncDeleteOpen(row) {
+    dnAskReason({
+        title: "Delete Counter - " + row.Code.replace(/\{#(\d)\}/, function (m, n) { return new Array(parseInt(n, 10) + 1).join("#"); }),
+        sub: "No document carries this prefix", icon: "fa-trash-o", button: "Delete",
+        warn: "The counter (now at " + row.LastNo + ") is removed. The next document of this prefix starts again at "
+            + ncCompose(row.Code, 1) + ". This cannot be undone.",
+        url: dnCfg.urls.counterDelete, data: { type: row.Type, code: row.Code }, done: ncLoad
+    });
+}
+
+// Unassign Format (2026-12-17): the level lets go of its Library format, which can then be deleted there.
+// Only while the level has no documents (the server checks it again).
+// ---- P12: a category's own format ----
+function npSaveCategory() {
+    if (!npChosen) { showErrorMesgGrowl("Choose a format from the Library."); return; }
+    if (npChosen === npCategoryFormat(npCategory)) { showErrorMesgGrowl("This is already the format of " + npCategory + ": choose another one."); return; }
+    var reason = $.trim($("#npReason").val());
+    if (reason.length < 5) { showErrorMesgGrowl("Give the reason for the change."); $("#npReason").focus(); return; }
+    var $btn = $("#btn_npSave").prop("disabled", true);
+    $.ajax({ type: "POST", url: dnCfg.urls.saveCategoryFormat, dataType: "json",
+             data: { category: npCategory, format: npChosen, reason: reason } })
+        .done(function (r) {
+            if (r && r.status === true) { showSuccessMesgGrowl(r.message); $("#modalNpForm").modal("hide"); npLoad(); }
+            else showErrorMesgGrowl((r && r.message) || "Could not save.");
+        })
+        .fail(function () { showErrorMesgGrowl("Could not save."); })
+        .always(function () { $btn.prop("disabled", false); });
+}
+
+// Unassign the own format of a category (P12): it follows its level again
+function npUnassignCategoryOpen(row) {
+    var lf = npFormat(npState.Formats[row.Level - 1]);
+    dnAskReason({
+        title: "Unassign Format - " + row.Category,
+        sub: "Release " + row.FormatName + " from " + row.Category, icon: "fa-chain-broken", button: "Unassign",
+        warn: lf ? row.Category + " follows Level " + row.Level + " again: new documents are numbered like "
+                   + npExampleText(lf.Template, row.Level, row.Category) + " (" + lf.Name + "). Numbers already given stay."
+                 : row.Category + " follows Level " + row.Level + " again, which has no format: new " + row.Category
+                   + " documents cannot get a number until one is assigned.",
+        url: dnCfg.urls.saveCategoryFormat, data: { category: row.Category, format: "" }, done: npLoad
+    });
+}
+
+function npCategoryLogOpen(row) {
+    npOpenLog("Category Format History - " + row.Category);
+    $.getJSON(dnCfg.urls.categoryFormatLog, { category: row.Category }).done(function (r) {
+        var list = (r && r.status === true && r.data) || [];
+        if (!list.length) { $("#npLogBody").html('<div class="np-empty">' + dnEsc(row.Category) + ' has always followed its level.</div>'); return; }
+        var name = function (c) { var f = npFormat(c); return c ? (f ? f.Name : c) : "Level format"; };
+        var html = '<table class="np-table"><thead><tr><th>When</th><th>By</th><th>From → To</th><th>Reason</th></tr></thead><tbody>';
+        list.forEach(function (g) {
+            html += "<tr><td>" + dnEsc(dnDate(g.CHANGED_DT, "DD MMM YYYY HH:mm")) + "</td><td>" + dnEsc(g.CHANGED_BY_NAME) + "</td>"
+                + "<td>" + dnEsc(name(g.OLD_FORMAT)) + " → <b>" + dnEsc(name(g.NEW_FORMAT)) + "</b>"
+                + "<div class='np-kind'>" + dnEsc(g.DOCUMENTS) + " document(s) kept their numbers</div></td>"
+                + "<td>" + dnEsc(g.REASON) + "</td></tr>";
+        });
+        $("#npLogBody").html(html + "</tbody></table>");
+    });
+}
+
+function npUnassignOpen(row) {
+    if (row.OwnFormat) { npUnassignCategoryOpen(row); return; }
+    dnAskReason({
+        title: "Unassign Format - Level " + row.Level,
+        sub: "Release " + row.FormatName + " from the level", icon: "fa-chain-broken", button: "Unassign",
+        warn: "Level " + row.Level + " (" + (npState.LevelCategories[row.Level - 1] || "its document types")
+            + ") has no number format until you assign one with Change Format: new documents of this level cannot get a number until then.",
+        url: dnCfg.urls.unassignLevelFormat, data: { level: row.Level }, done: npLoad
+    });
 }
 
 function ncShowLog(row) {
@@ -832,41 +1108,11 @@ $(document).ready(function () {
 
     // Number Format
     $("#btn_npSave").on("click", npSave);
-    // "Start from": take a ready-made format into the builder
-    $("#npPreset").on("change", function () {
-        $("#npTemplate").val($(this).val());
-        npBuilder = npParse($(this).val());
-        npRenderBuilder();
-        npRefreshStep2();
-    });
-    // step 2: the parts
-    $("#npChips").on("click", ".np-mv-left", function () {
-        var i = parseInt($(this).closest(".np-chip").attr("data-i"), 10), p = npBuilder.parts;
-        if (i > 0) { var t = p[i - 1]; p[i - 1] = p[i]; p[i] = t; npBuilderChanged(); }
-    });
-    $("#npChips").on("click", ".np-mv-right", function () {
-        var i = parseInt($(this).closest(".np-chip").attr("data-i"), 10), p = npBuilder.parts;
-        if (i < p.length - 1) { var t = p[i + 1]; p[i + 1] = p[i]; p[i] = t; npBuilderChanged(); }
-    });
-    $("#npChips").on("click", ".np-rm", function () {
-        var i = parseInt($(this).closest(".np-chip").attr("data-i"), 10), b = npBuilder;
-        b.parts.splice(i, 1);
-        if (b.seps.length) b.seps.splice(i < b.seps.length ? i : b.seps.length - 1, 1);
-        npBuilderChanged();
-    });
-    $("#npChips").on("change", ".np-sep-sel", function () { npBuilder.seps[parseInt($(this).attr("data-i"), 10)] = $(this).val(); npBuilderChanged(); });
-    $("#npChips").on("change", ".np-width-sel", function () {
-        npBuilder.parts[parseInt($(this).closest(".np-chip").attr("data-i"), 10)].width = parseInt($(this).val(), 10);
-        npBuilderChanged();
-    });
-    $("#btn_npAddPart").on("click", function (e) { e.stopPropagation(); npShowAddMenu(); });
-    $("#npAddMenu").on("click", ".np-add-item", function () { npAddPart($(this).attr("data-token")); });
-    $(document).on("click", function (e) { if (!$(e.target).closest(".np-add-wrap").length) $("#npAddMenu").hide(); });
-    // "Edit as text": the parts follow when the text can be read as parts
-    $("#npTemplate").on("input", function () {
-        npBuilder = npParse($.trim($(this).val()));
-        npRenderBuilder();
-        npRefreshStep2();
+    // pick a Library format; "Make a new format" goes to the Library and opens New Format there
+    $("#npPick").on("click", ".np-pick-item", function () { npPickChanged($(this).attr("data-code")); });
+    $("#npToLibrary").on("click", function (e) {
+        e.preventDefault();
+        $("#modalNpForm").one("hidden.bs.modal", function () { dnShowTab("library"); fmOpen(null, false); }).modal("hide");
     });
     // step 3
     $("input[name=npWhen]").on("change", function () {
@@ -888,15 +1134,9 @@ $(document).ready(function () {
         fmRenderBuilder();
         fmRefreshPreview();
     });
-    $(".fm-level").on("change", fmRefreshPreview);
-    $("#fmChips").on("click", ".fm-mv-left", function () {
-        var i = parseInt($(this).closest(".np-chip").attr("data-i"), 10), p = fmBuilder.parts;
-        if (i > 0) { var t = p[i - 1]; p[i - 1] = p[i]; p[i] = t; fmBuilderChanged(); }
-    });
-    $("#fmChips").on("click", ".fm-mv-right", function () {
-        var i = parseInt($(this).closest(".np-chip").attr("data-i"), 10), p = fmBuilder.parts;
-        if (i < p.length - 1) { var t = p[i + 1]; p[i + 1] = p[i]; p[i] = t; fmBuilderChanged(); }
-    });
+    $(".fm-level").on("change", function () { fmClearErrors("levels"); fmRefreshPreview(); });
+    $("#fmCode").on("input", function () { fmClearErrors("code"); });
+    $("#fmName").on("input", function () { fmClearErrors("name"); });
     $("#fmChips").on("click", ".fm-rm", function () {
         var i = parseInt($(this).closest(".np-chip").attr("data-i"), 10), b = fmBuilder;
         b.parts.splice(i, 1);
@@ -908,9 +1148,8 @@ $(document).ready(function () {
         fmBuilder.parts[parseInt($(this).closest(".np-chip").attr("data-i"), 10)].width = parseInt($(this).val(), 10);
         fmBuilderChanged();
     });
-    $("#btn_fmAddPart").on("click", function (e) { e.stopPropagation(); fmShowAddMenu(); });
-    $("#fmAddMenu").on("click", ".np-add-item", function () { fmAddPart($(this).attr("data-token")); });
-    $(document).on("click", function (e) { if (!$(e.target).closest(".np-add-wrap").length) $("#fmAddMenu").hide(); });
+    $("#fmPalette").on("click", ".np-pal-item", function () { if (fmBuilder) { dnAddPart(fmBuilder, $(this).attr("data-token")); fmBuilderChanged(); } });
+    dnBindChipDrag("#fmChips", function () { return fmBuilder; }, function () { return fmLockedForm || !dnCfg.canPattern; }, fmBuilderChanged);
 
     // Number grid
     $("#ncFilters").on("click", function () {
@@ -927,7 +1166,9 @@ $(document).ready(function () {
     $("#ncExport").on("click", function () { window.location = dnCfg.urls.countersExcel; });
     $("#ncNextNo").on("input change", ncRefreshPreview);
     $("#btn_ncSave").on("click", ncSave);
-    $("#btn_ncDelete").on("click", ncDeleteSave);
+    $("#btn_ncDelete").on("click", dnReasonSave);
+    $("#btn_npUnassign").on("click", function () { var row = ncTicked(); if (row && ncCan(row).unassign) npUnassignOpen(row); });
+    $("#btn_npOwn").on("click", function () { var row = ncTicked(); if (row && ncCan(row).own) npOpen(row.Level, row.Category); });
 
     npLoad();
     var tab = "number";

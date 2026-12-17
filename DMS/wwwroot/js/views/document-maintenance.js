@@ -617,9 +617,9 @@ $(document).ready(function () {
     $fileInput.on('change', function () {
         var fileName = this.files && this.files.length ? this.files[0].name : '';
         if (fileName) {
-            $('#addEditDropzoneText').html('<span class="dz-filename"><i class="fa fa-file-excel-o"></i> ' + fileName + '</span>');
+            $('#addEditDropzoneText').removeClass('empty').text(fileName).attr('title', fileName);
         } else {
-            $('#addEditDropzoneText').html('Drag &amp; drop file here <br>or <span class="dz-browse">Browse File</span>');
+            $('#addEditDropzoneText').addClass('empty').text('No file chosen').removeAttr('title');
         }
     });
 
@@ -632,7 +632,7 @@ $(document).ready(function () {
 
 function clearDocumentUpload() {
     $('#addEditDocumentUpload').val('');
-    $('#addEditDropzoneText').html('Drag &amp; drop file here <br>or <span class="dz-browse">Browse File</span>');
+    $('#addEditDropzoneText').addClass('empty').text('No file chosen').removeAttr('title');
 }
 
 $(document).ready(function () {
@@ -2333,13 +2333,15 @@ $(document).on('change', '#addEditDocumentUpload', function () {
     data.append("revisedDocumentCode", $('#addEditDocumentType').val() == "02" ? ($('#addEditDocumentNo').val() || "") : "");
     data.append("title", $('#addEditDocumentName').val() || "");
     data.append("documentId", (($('#addEditDocumentCode').val() || "").split('|')[0]) || "");
-    $box.html('<div class="note"><i class="fa fa-spinner fa-spin"></i> Checking file content...</div>').show();
+    // the whole page waits while the file is uploaded and checked (2026-12-17), so it is clear something is going on
+    dmShowFileCheckLoading();
 
     var seq = ++gFileCheckSeq;
     $.ajax({
         type: "POST",
         url: documentMaintenanceConfig.urls.checkUploadFile,
         data: data, contentType: false, processData: false,
+        complete: function () { if (seq === gFileCheckSeq) dmHideFileCheckLoading(); },
         success: function (r) {
             if (seq !== gFileCheckSeq) return;
             $box.empty();
@@ -2349,7 +2351,7 @@ $(document).on('change', '#addEditDocumentUpload', function () {
             var issues = r.widthIssues || [];
             issues.forEach(function (x) { $box.append(fcWidthCard(x)); });
             if (issues.length) {
-                $box.append('<p class="fc-foot">You can still save; the approval sheet just looks like the preview until the file is fixed.</p>');
+                $box.append('<p class="fc-foot">You can still save.</p>');
             }
             (r.warnings || []).forEach(function (w) { $box.append('<div class="warn"><i class="fa fa-exclamation-triangle"></i><span>' + insightEsc(w) + '</span></div>'); });
             (r.notes || []).forEach(function (n) { $box.append('<div class="note"><i class="fa fa-info-circle"></i><span>' + insightEsc(n) + '</span></div>'); });
@@ -2362,54 +2364,44 @@ $(document).on('change', '#addEditDocumentUpload', function () {
     });
 });
 
+// page loading while the selected file is uploaded and checked (2026-12-17)
+function dmShowFileCheckLoading() {
+    $.blockUI({
+        message: '<div class="dm-loading"><i class="fa fa-spinner fa-spin"></i>'
+            + '<div class="dm-loading-title">Checking file…</div>'
+            + '<div class="dm-loading-sub">Uploading and reading the document. Please wait.</div></div>',
+        css: { padding: 0, border: 'none', background: 'transparent', width: 'auto', left: '50%', top: '40%', transform: 'translateX(-50%)', cursor: 'wait' },
+        overlayCSS: { backgroundColor: '#101828', opacity: 0.35, cursor: 'wait' },
+        baseZ: 99990
+    });
+}
+function dmHideFileCheckLoading() { $.unblockUI(); }
+
 // An old Excel file without DCS_ markers (2026-12-10): Save adds them from the category
 // template when every label is found (green card), otherwise Save refuses it (red card).
 function fcAutoMarkCard(a) {
-    function sheetList(sheets) {
-        sheets = sheets || [];
-        if (!sheets.length) return '';
-        return ' <span class="fc-sheets">' + (sheets.length > 1 ? 'Sheets' : 'Sheet') + ': '
-            + insightEsc(sheets.slice(0, 3).join(', ') + (sheets.length > 3 ? ' (+' + (sheets.length - 3) + ')' : '')) + '</span>';
-    }
+    // short and simple (2026-12-17): one line what happens, the details in a tooltip
     var template = insightEsc(a.template || 'category');
     var $card;
-
     if (a.ok) {
-        var found = a.found || [];
-        $card = $('<section class="fc-card fc-ok"></section>');
-        $card.append('<p class="fc-title"><i class="fa fa-magic"></i><span><b>DCS markers will be added automatically</b></span></p>');
-        $card.append('<p class="fc-sub">This file has no DCS_ markers. When you save, DCS adds them from the <b>' + template
-            + '</b> template, so the document data and signatures print in the right place. The file content is not changed.'
-            + (a.moved ? ' Some labels sit in a different row or column than in the template; the markers follow them.' : '') + '</p>');
-        // Approval Sheet = Separate sheet (2026-12-15): the template's approval sheet is printed
-        if (a.systemSheet) {
-            $card.append('<p class="fc-sub"><i class="fa fa-file-text-o"></i> The <b>' + insightEsc(a.approvalSheet || 'approval sheet')
-                + '</b> is printed from the official <b>' + template + '</b> template, with the signatures of the approvers'
-                + ' - the one in your file is not used.</p>');
-        }
-        var items = found.map(function (x) {
-            // label comes quoted from the server ("No. Dokumen" / next to "PROSEDUR")
-            return '<li><b>' + insightEsc(x.field) + '</b>: ' + insightEsc(x.label) + sheetList(x.sheets) + '</li>';
-        }).join('');
-        $card.append('<details class="fc-fix"><summary>What was found (' + found.length + ')</summary><ul>' + items + '</ul></details>');
-        $card.append('<p class="fc-actions"><button type="button" class="fc-btn fc-preview"><i class="fa fa-eye"></i> Preview approval sheet</button></p>');
+        var found = (a.found || []).map(function (x) { return x.field + ': ' + x.label; }).join('\n');
+        $card = $('<section class="fc-card fc-ok fc-short"></section>');
+        $card.append('<p class="fc-title"><i class="fa fa-check-circle"></i><span><b>File OK.</b> DCS markers are added from the <b>'
+            + template + '</b> template when you save.</span></p>');
+        if (a.systemSheet) $card.append('<p class="fc-sub">The approval sheet is printed from the ' + template + ' template.</p>');
+        $card.append($('<p class="fc-actions"></p>')
+            .append('<button type="button" class="fc-btn fc-preview"><i class="fa fa-eye"></i> Preview approval sheet</button>')
+            .append(found ? $('<span class="fc-found"></span>').attr('title', found).text((a.found || []).length + ' fields found') : null));
         return $card;
     }
-
-    $card = $('<section class="fc-card fc-bad"></section>');
-    $card.append('<p class="fc-title"><i class="fa fa-times-circle"></i><span><b>This file cannot be saved yet</b></span></p>');
+    $card = $('<section class="fc-card fc-bad fc-short"></section>');
+    $card.append('<p class="fc-title"><i class="fa fa-times-circle"></i><span><b>File cannot be saved.</b></span></p>');
     if (!a.attempted) {
-        $card.append('<p class="fc-sub">It has no DCS_ markers, and this category has no template to take them from. Ask Document Control to upload the category template.</p>');
+        $card.append('<p class="fc-sub">No DCS_ markers, and no ' + template + ' template to take them from. Ask Document Control.</p>');
         return $card;
     }
-    var missing = (a.missing || []).map(function (x) {
-        return '<li>' + insightEsc(x.label) + sheetList(x.sheets) + '</li>';
-    }).join('');
-    $card.append('<p class="fc-sub">It has no DCS_ markers, and DCS could not find these parts of the <b>' + template + '</b> template in it:</p>');
-    $card.append('<ul class="fc-missing">' + missing + '</ul>');
-    $card.append('<details class="fc-fix"><summary>How to fix</summary><ul>'
-        + '<li>Make the labels and signature boxes in the file the same as in the template, or</li>'
-        + '<li>download the latest template, copy the content of your document into it, and select it here again.</li></ul></details>');
+    var missing = (a.missing || []).map(function (x) { return insightEsc(x.label); }).join(', ');
+    $card.append('<p class="fc-sub">Not found in the file: ' + missing + '. Use the latest ' + template + ' template.</p>');
     if (gFileCheckTemplateKey) {
         $card.append('<p class="fc-actions"><button type="button" class="fc-btn fc-template"><i class="fa fa-download"></i> Latest template</button></p>');
     }
@@ -2418,29 +2410,14 @@ function fcAutoMarkCard(a) {
 
 function fcWidthCard(x) {
     var sheets = x.sheets || [];
-    var sheetText = sheets.slice(0, 3).join(', ') + (sheets.length > 3 ? ' (+' + (sheets.length - 3) + ')' : '');
     var isDate = /DATE/i.test(x.field || '');
-    // dates are always printed dd-mm-yyyy and shrunk to fit (2026-11-27): a date card means
-    // the cell is so narrow the date would be tiny
-    var fix = isDate
-        ? '<li>Make the column wider. Dates are always printed as dd-mm-yyyy (e.g. 27-11-2026).</li>'
-        : '<li>Make the column wider, or</li><li>use a smaller font in that cell.</li>';
-    if (sheets.length > 1) fix += '<li>Do it on every sheet listed: ' + insightEsc(sheets.join(', ')) + '.</li>';
-    fix += '<li>Save the file in Excel and select it here again.</li>';
-
-    var $card = $('<section class="fc-card"></section>');
-    $card.append('<p class="fc-title"><i class="fa fa-exclamation-triangle"></i><span><b>' + insightEsc(x.label) + '</b> '
-        + (isDate ? 'will print very small' : x.isNumber ? 'will print as #####' : 'will be cut off') + '</span></p>');
-    $card.append($('<p class="fc-sub"></p>').attr('title', x.detail || '')
-        .html('&ldquo;' + insightEsc(x.sample) + '&rdquo; ' + (isDate ? 'only fits its cell in a tiny font.' : 'is too wide for its cell.') + ' <span class="fc-sheets">'
-            + (sheets.length > 1 ? 'Sheets' : 'Sheet') + ': ' + insightEsc(sheetText) + '</span>'));
-    $card.append('<details class="fc-fix"><summary>How to fix</summary><ul>' + fix + '</ul></details>');
-
+    var what = isDate ? 'prints very small' : x.isNumber ? 'prints as #####' : 'is cut off';
+    var $card = $('<section class="fc-card fc-short"></section>');
+    $card.append($('<p class="fc-title"></p>').attr('title', (x.detail || '') + (sheets.length ? '\nSheet: ' + sheets.join(', ') : ''))
+        .html('<i class="fa fa-exclamation-triangle"></i><span><b>' + insightEsc(x.label) + '</b> ' + what + '. Make the column wider.</span>'));
     var $actions = $('<p class="fc-actions"></p>');
-    $actions.append('<button type="button" class="fc-btn fc-preview"><i class="fa fa-eye"></i> Preview approval sheet</button>');
-    if (gFileCheckTemplateKey) {
-        $actions.append('<button type="button" class="fc-btn fc-template"><i class="fa fa-download"></i> Latest template</button>');
-    }
+    $actions.append('<button type="button" class="fc-btn fc-preview"><i class="fa fa-eye"></i> Preview</button>');
+    if (gFileCheckTemplateKey) $actions.append('<button type="button" class="fc-btn fc-template"><i class="fa fa-download"></i> Latest template</button>');
     $card.append($actions);
     return $card;
 }
@@ -4231,15 +4208,59 @@ $(document).ready(function () {
     $(window).on("load", dmSizePageCard);   // fonts and dropdowns can change the height a little
 });
 
+// ---------- Short values in the chosen boxes (2026-12-17) ----------
+// The box shows the code only (QAD, QPA, 00, HMMI) and "Level 1"; the list keeps "code - name" to search,
+// and the full text is in the box's tooltip. select2 redraws the box on change, this runs after it.
+var DM_SHORT_SELECTS = {
+    addEditDocumentLevel: function (v) { return "Level " + v; },
+    addEditDivision: null, addEditDepartment: null, addEditCompanyCode: null,
+    addEditSection: function (v) { return v; }          // its list shows the name only: the value is the code
+};
+function dmShortSelect(id) {
+    var $el = $('#' + id), v = $el.val();
+    var $c = $('#select2-' + id + '-container');
+    if (!$c.length || !v) return;
+    var full = $.trim($el.find('option:selected').text()) || $.trim($c.attr('title') || '');
+    var fmt = DM_SHORT_SELECTS[id];
+    var short = fmt ? fmt(v) : (full.split(' - ')[0] || full);
+    var node = $c.contents().filter(function () { return this.nodeType === 3 && $.trim(this.nodeValue); }).last()[0];
+    if (node) node.nodeValue = short;
+    $c.attr('title', full && full !== short ? full : short);
+}
+$(document).on('change', '#' + Object.keys(DM_SHORT_SELECTS).join(', #'), function () {
+    var id = this.id;
+    setTimeout(function () { dmShortSelect(id); }, 0);
+});
+// the box is narrow now (a third), its list stays wide enough for "QPA - Quality Planning & Audit System"
+$(document).on('select2:open', '#addEditDivision, #addEditDepartment, #addEditSection, #addEditCompanyCode', function () {
+    setTimeout(function () { $('.select2-container--open .select2-dropdown').last().addClass('dm-wide-list'); }, 0);
+});
+// a box redrawn without a change event (e.g. change.select2, or set when a document is loaded)
+$(function () {
+    var root = document.getElementById('modalAddEdit');
+    if (!root || !window.MutationObserver) return;
+    new MutationObserver(function (list) {
+        list.forEach(function (m) {
+            var id = ((m.target && m.target.id) || '').replace(/^select2-|-container$/g, '');
+            if (m.target.id && /^select2-.*-container$/.test(m.target.id) && DM_SHORT_SELECTS.hasOwnProperty(id)) dmShortSelect(id);
+        });
+    }).observe(root, { childList: true, subtree: true });
+});
+
 // ---------- Number format of the level in the form (P9, 2026-11-26) ----------
 // The template of each level, e.g. {COMPANY}/{CATEGORY}/{PROCESS}/{SEQ:3} (Document Numbering). The
 // form asks the parts the template uses. Until the server answers: the standard formats.
 var gNumberTemplates = ["{COMPANY}/{CATEGORY}/{YEAR}/{SEQ:3}", "{COMPANY}/{CATEGORY}/{PROCESS}/{SEQ:3}",
     "{DIVISION}/{CATEGORY}-{DEPARTMENT}-{SECTION}/{SEQ:3}", "{DIVISION}/{CATEGORY}-{DEPARTMENT}-{SECTION}/{SEQ:3}"];
 
-// whether the format of a level holds a part, e.g. dmFormatUses(2, "PROCESS")
+// P12 (2026-12-17): categories with their own format (DOCUMENT_ID -> template), e.g. SPR without {PROCESS}
+var gCategoryTemplates = {};
+
+// whether the format of a level holds a part, e.g. dmFormatUses(2, "PROCESS"); the chosen category's own format first
 function dmFormatUses(level, token) {
-    return (gNumberTemplates[parseInt(level, 10) - 1] || "").indexOf("{" + token + "}") >= 0;
+    var categoryId = (($('#addEditDocumentCode').val() || "").split('|')[0]) || "";
+    var template = gCategoryTemplates[categoryId] || gNumberTemplates[parseInt(level, 10) - 1] || "";
+    return template.indexOf("{" + token + "}") >= 0;
 }
 
 function dmApplyNumberRules() {
@@ -4263,8 +4284,9 @@ $(document).ready(function () {
     if (!$('#addEditDocumentLevel').length) return;
     $.getJSON(documentMaintenanceConfig.urls.getNumberTemplates).done(function (result) {
         if (result && result.status === true && result.templates) gNumberTemplates = result.templates;
+        if (result && result.status === true && result.categories) gCategoryTemplates = result.categories;
         dmApplyNumberRules();
     });
-    // the level / type handlers set Process Code first; this rule goes after them
-    $('#addEditDocumentLevel, #addEditDocumentType').on('change', function () { setTimeout(dmApplyNumberRules, 0); });
+    // the level / type / category handlers set Process Code first; this rule goes after them
+    $('#addEditDocumentLevel, #addEditDocumentType, #addEditDocumentCode').on('change', function () { setTimeout(dmApplyNumberRules, 0); });
 });

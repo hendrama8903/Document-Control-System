@@ -31,6 +31,14 @@
                             <i class="fa fa-list"></i> Actions <span class="caret"></span>
                         </button>
                         <ul class="dropdown-menu dp-dropdown-menu">
+                            @if ((bool)ViewData["Pattern"])
+                            {
+                                @* release the level's Library format (no documents yet), 2026-12-17 *@
+                                <li><button type="button" id="btn_npUnassign" disabled><i class="fa fa-chain-broken"></i> Unassign Format</button></li>
+                                @* P12: a category numbered differently from its level (e.g. SPR in Level 2) *@
+                                <li><button type="button" id="btn_npOwn" disabled><i class="fa fa-tag"></i> Category Format</button></li>
+                                <li role="separator" class="divider"></li>
+                            }
                             @if ((bool)ViewData["Edit"] || (bool)ViewData["Reset"])
                             {
                                 <li><button type="button" id="ncSetNumber" disabled><i class="fa fa-pencil-square-o"></i> Set Number</button></li>
@@ -83,8 +91,8 @@
     </div>
 </section>
 
-@* Change the format of a level: one full form (2026-12-16) - current vs new preview, parts builder, start date, reason, summary.
-   The library of formats is handled behind the scenes (NumberLevelService.SaveTemplate). *@
+@* Assign / Change the format of a level: one full form - current vs new, a format picked from the Library (2026-12-17),
+   start date, reason, summary. Saved with NumberLevelService.Save (SaveLevelFormats). *@
 <div class="modal fade" id="modalNpForm" role="dialog" aria-hidden="true" data-backdrop="static" data-keyboard="false">
     <div class="modal-dialog modal-lg">
         <div class="modal-content np-modal">
@@ -104,26 +112,23 @@
                         <div><span class="np-kind">Current</span><div id="npCmpOld"></div></div>
                         <i class="fa fa-long-arrow-right"></i>
                         <div><span class="np-kind">New (preview)</span><div id="npCmpNew"></div></div>
-                        <span class="fm-check" id="npCheck"></span>
                     </div>
 
-                    <label class="np-label" for="npPreset">Start from</label>
-                    <select id="npPreset" class="form-control"></select>
-
-                    <label class="np-label">Format</label>
-                    <div class="np-chips" id="npChips"></div>
-                    <div class="np-add-wrap">
-                        <button type="button" class="dp-btn dp-btn-outline" id="btn_npAddPart"><i class="fa fa-plus"></i> Add part</button>
-                        <div class="np-add-menu" id="npAddMenu" style="display:none;"></div>
+                    @* pick a format of the Library (2026-12-17): formats are made in the Library tab, here they are only chosen *@
+                    <label class="np-label">Format from Library <span class="text-red">*</span></label>
+                    <div class="np-pick" id="npPick"></div>
+                    <div class="np-pick-foot">
+                        Not in the list?
+                        @if ((bool?)ViewData["Pattern"] == true)
+                        {
+                            <a href="#" id="npToLibrary"><i class="fa fa-plus"></i> Make a new format in the Library</a>
+                        }
                     </div>
-                    <details class="np-advanced">
-                        <summary>Edit as text (advanced)</summary>
-                        <input id="npTemplate" class="form-control fm-template-input" maxlength="200" spellcheck="false" autocomplete="off" />
-                        <div class="np-hint">Parts are written like <code>{CATEGORY}</code>; <code>{SEQ:3}</code> is the running number with 3 digits.</div>
-                    </details>
+                    <input type="hidden" id="npTemplate" />
 
-                    <label class="np-label">Starts</label>
-                    <div class="np-when">
+                    @* a category's own format (P12) starts at once: no start date there *@
+                    <label class="np-label np-level-only">Starts</label>
+                    <div class="np-when np-level-only">
                         <label><input type="radio" name="npWhen" value="today" checked /> Today</label>
                         <label><input type="radio" name="npWhen" value="date" /> On a date</label>
                         <input type="date" id="npEffective" class="form-control np-date" disabled />
@@ -132,7 +137,7 @@
                     <label class="np-label" for="npReason">Reason <span class="text-red">*</span></label>
                     <textarea id="npReason" class="form-control" rows="2" maxlength="500" placeholder="e.g. Numbering guideline QCD/FR-QMS-00/003 Rev. 2"></textarea>
 
-                    <div class="np-also" id="npAlso">
+                    <div class="np-also np-level-only" id="npAlso">
                         <span class="np-label-inline">Also apply to</span>
                         @for (int level = 1; level <= 4; level++)
                         {
@@ -178,12 +183,9 @@
                         <input id="fmName" class="form-control" maxlength="100" placeholder="e.g. Company + year at the end" />
                     </div>
                 </div>
-                <label class="np-label">Format <span class="text-red">*</span></label>
+                <label class="np-label">Format <span class="text-red">*</span> <span class="fm-levels-hint">Click a part below to add it, drag the parts to change the order</span></label>
                 <div class="np-chips" id="fmChips"></div>
-                <div class="np-add-wrap">
-                    <button type="button" class="dp-btn dp-btn-outline" id="btn_fmAddPart"><i class="fa fa-plus"></i> Add part</button>
-                    <div class="np-add-menu" id="fmAddMenu" style="display:none;"></div>
-                </div>
+                <div class="np-palette" id="fmPalette"></div>
                 <div class="fm-preview">
                     <span class="np-kind">Example</span>
                     <span id="fmExample"></span>
@@ -194,25 +196,21 @@
                     <input id="fmTemplate" class="form-control fm-template-input" maxlength="200" spellcheck="false" autocomplete="off" />
                     <div class="np-hint">Parts are written like <code>{CATEGORY}</code>; <code>{SEQ:3}</code> is the running number with 3 digits.</div>
                 </details>
-                <label class="np-label">Levels <span class="text-red">*</span></label>
+                @* the levels as cards with their document types (2026-12-17), so what is ticked is seen at once *@
+                <label class="np-label">Levels <span class="text-red">*</span> <span class="fm-levels-hint">The levels that may use this format</span></label>
                 <div class="fm-levels">
                     @for (int level = 1; level <= 4; level++)
                     {
-                        <label><input type="checkbox" class="fm-level" value="@level" /> Level @level</label>
+                        <label class="fm-level-card">
+                            <input type="checkbox" class="fm-level" value="@level" />
+                            <span class="fm-level-tick"><i class="fa fa-check"></i></span>
+                            <span class="fm-level-name">Level @level</span>
+                            <span class="fm-level-count" data-level="@level"></span>
+                            @* the document types of the level, on hover *@
+                            <span class="fm-level-tip" data-level="@level"></span>
+                        </label>
                     }
                 </div>
-                <div class="fm-grid2">
-                    <div>
-                        <label class="np-label" for="fmDescription">Description</label>
-                        <input id="fmDescription" class="form-control" maxlength="500" placeholder="e.g. Numbering guideline QCD/FR-QMS-00/003 Rev. 2" />
-                    </div>
-                    <div>
-                        <label class="np-label" for="fmSortNo">Order</label>
-                        <input id="fmSortNo" class="form-control" type="number" min="0" value="100" />
-                    </div>
-                </div>
-                <div class="np-hint">Rules: one running number <code>{SEQ}</code> (or <code>{SEQ:4}</code> for 4 digits), a <code>{CATEGORY}</code>,
-                    separators / - . _ between codes, and at most 25 characters with the longest codes in use.</div>
             </div>
             <div class="np-modal-foot">
                 <button type="button" class="dp-btn dp-btn-outline" data-dismiss="modal"><i class="fa fa-times"></i> Close</button>
@@ -251,15 +249,15 @@
     </div>
 </div>
 
-@* Delete a counter that no document carries *@
+@* A change that needs only a reason: Delete Counter, Unassign Format (document-numbering.js dnAskReason) *@
 <div class="modal fade" id="modalNcDelete" role="dialog" aria-hidden="true" data-backdrop="static" data-keyboard="false">
     <div class="modal-dialog">
         <div class="modal-content np-modal">
             <div class="np-modal-head np-modal-head-danger">
-                <div class="np-modal-icon"><i class="fa fa-trash-o"></i></div>
+                <div class="np-modal-icon"><i class="fa fa-trash-o" id="ncDelIcon"></i></div>
                 <div>
                     <div class="np-modal-title" id="ncDelTitle">Delete Counter</div>
-                    <div class="np-modal-sub">No document carries this prefix</div>
+                    <div class="np-modal-sub" id="ncDelSub">No document carries this prefix</div>
                 </div>
                 <button type="button" class="np-close" data-dismiss="modal"><i class="fa fa-times"></i></button>
             </div>
@@ -302,7 +300,10 @@
         urls: {
             counterDelete: "@Url.Action("CounterDelete", "MSequence")",
             levelFormats: "@Url.Action("LevelFormats", "MSequence")",
-            saveLevelTemplate: "@Url.Action("SaveLevelTemplate", "MSequence")",
+            unassignLevelFormat: "@Url.Action("UnassignLevelFormat", "MSequence")",
+            saveLevelFormats: "@Url.Action("SaveLevelFormats", "MSequence")",
+            saveCategoryFormat: "@Url.Action("SaveCategoryFormat", "MSequence")",
+            categoryFormatLog: "@Url.Action("CategoryFormatLog", "MSequence")",
             levelFormatLog: "@Url.Action("LevelFormatLog", "MSequence")",
             cancelLevelFormats: "@Url.Action("CancelLevelFormats", "MSequence")",
             counters: "@Url.Action("Counters", "MSequence")",

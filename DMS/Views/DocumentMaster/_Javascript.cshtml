@@ -6,6 +6,8 @@
         deleteFilePathFlag: "@ViewData["Delete-FilePath"]",
         templateCodes: @Html.Raw(ViewData["TemplateCodes"]),
         templateInfo: @Html.Raw(ViewData["TemplateInfo"]),
+        numberFormats: @Html.Raw(ViewData["NumberFormats"]),
+        numberingUrl: "@ViewData["NumberingUrl"]",
         urls: {
             searchWithStatus: "@Url.Action("SearchWithStatus", "DocumentMaster")",
             systemValues: "@Url.Action("GetSystemCodeSystemValue", "MSystem")",

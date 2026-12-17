@@ -686,6 +686,46 @@ function dmApprovalSheetHint() {
 }
 
 $(document).on('change', '#addEditApprovalSheetMode', dmApprovalSheetHint);
+
+// ---------- Number Format, read-only (2026-12-17) ----------
+// the format belongs to the level (Master Data > Document Numbering); shown with an example using this category's code
+function dmNumberExample(template, code) {
+    var nf = documentMasterConfig.numberFormats || {}, samples = nf.samples || {};
+    return String(template).replace(/\{([A-Z]+)(?::(\d+))?\}/g, function (m, token, width) {
+        if (token === "CATEGORY") return code || "XXX";
+        if (token === "COMPANY") return nf.company || samples.COMPANY || "";
+        if (token === "SEQ") { var w = parseInt(width || "3", 10), s = "1"; while (s.length < w) s = "0" + s; return s; }
+        return samples[token] || token;
+    });
+}
+
+function dmNumberFormatInfo() {
+    var nf = documentMasterConfig.numberFormats || {}, level = parseInt($('#addEditLevel').val(), 10);
+    var code = $.trim($('#addEditDocumentCode').val()).toUpperCase();
+    var row = (nf.levels || []).filter(function (x) { return x.level === level; })[0];
+    var own = code && nf.categories ? nf.categories[code] : null;   // P12: the category's own format
+    var $box = $('#addEditNumberFormat').empty().removeClass('dmf-numfmt-warn');
+    if (!level) { $box.append($('<span class="dmf-numfmt-muted">').text('Choose the level first.')); }
+    else if (!row) { $box.append($('<span class="dmf-numfmt-muted">').text('Level ' + level + ' is not numbered by Document Numbering.')); }
+    else if (own && own.template) {
+        $box.append($('<div class="dmf-numfmt-name">').text(own.name + ' (own format of ' + code + ')'))
+            .append($('<code class="dmf-numfmt-example">').text(dmNumberExample(own.template, code)));
+    }
+    else if (!row.template) {
+        $box.addClass('dmf-numfmt-warn')
+            .append($('<div>').html('<i class="fa fa-exclamation-triangle"></i> Level ' + level + ' has no number format yet: documents of this category cannot be numbered.'));
+    } else {
+        $box.append($('<div class="dmf-numfmt-name">').text(row.name || 'Level ' + level + ' format'))
+            .append($('<code class="dmf-numfmt-example">').text(dmNumberExample(row.template, code)));
+    }
+    var note = $('<div class="dmf-numfmt-note">').text('Set per level (a category may have its own) in ');
+    if (documentMasterConfig.numberingUrl) note.append($('<a target="_blank">').attr('href', documentMasterConfig.numberingUrl).text('Document Numbering'));
+    else note.append('Master Data > Document Numbering');
+    $box.append(note.append('.'));
+}
+$(document).on('change', '#addEditLevel', dmNumberFormatInfo);
+$(document).on('input', '#addEditDocumentCode', dmNumberFormatInfo);
+$(document).on('show.bs.modal', '#modalAddEdit', function () { setTimeout(dmNumberFormatInfo, 0); });
 // a new Level 4 category is unsigned by default
 $(document).on('change', '#addEditLevel', function () {
     if (gScreenMode === 'ADD') {

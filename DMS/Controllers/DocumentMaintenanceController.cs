@@ -784,7 +784,8 @@ namespace DMS.Controllers
         public JsonResult GetNumberTemplates()
         {
             if (GetLoginUsername() == null) return Json(new { status = false, message = "Session expired." });
-            return Json(new { status = true, templates = Services.NumberLevelService.Templates(db) });
+            return Json(new { status = true, templates = Services.NumberLevelService.Templates(db),
+                              categories = Services.NumberLevelService.CategoryTemplates(db) });   // P12: a category's own format
         }
 
         /// <summary>

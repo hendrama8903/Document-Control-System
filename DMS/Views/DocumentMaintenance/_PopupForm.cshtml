@@ -224,30 +224,30 @@ else
                     <div class="adf-section" id="adfSectionOrg">
                         <div class="adf-section-title"><span class="adf-section-num"></span> Organization</div>
 
-                        @* Division / Department on a half each (2026-11-27): full names such as
-                           "ITD - Information & Technology Div." were cut off in a third. *@
+                        @* Division / Department / Section on one row (2026-12-17): the boxes show the code only
+                           (QAD / QPA / 00), the full name is in the list and the tooltip (dmShortSelect) *@
                         <div class="row">
-                            <div class="col-md-6 form-group">
+                            <div class="col-md-4 form-group">
                                 <label class="control-label">Division <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditDivision" onchange="setDepartment(this.value)" required></select>
                             </div>
-                            <div class="col-md-6 form-group">
+                            <div class="col-md-4 form-group">
                                 <label class="control-label">Department <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditDepartment" onchange="setSection(this.value);" required></select>
                             </div>
-                        </div>
-
-                        <div class="row">
                             <div class="col-md-4 form-group">
                                 <label class="control-label">Section <span id="mandatoryMarkSection" class="text-red">*</span></label>
                                 <select class="form-control" id="addEditSection" required></select>
                             </div>
-                            @* Company Code is short (HMMI - PT HMMI); the creator's full name needs the room *@
-                            <div class="col-md-3 form-group">
+                        </div>
+
+                        <div class="row">
+                            @* Company Code is short (HMMI); the creator's full name needs the room *@
+                            <div class="col-md-4 form-group">
                                 <label class="control-label">Company Code <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditCompanyCode" required></select>
                             </div>
-                            <div class="col-md-5 form-group">
+                            <div class="col-md-8 form-group">
                                 <label class="control-label">Creator <span class="text-red">*</span></label>
                                 <select class="form-control" id="addEditDocumentCreator" required></select>
                             </div>
@@ -270,11 +270,12 @@ else
                         <div class="row">
                             <div class="col-md-6 form-group" id="fileNameContainer">
                                 <label class="control-label">Document Upload <span class="text-red">*</span></label>
-                                <div class="adf-dropzone" id="addEditDropzone">
-                                    <i class="fa fa-cloud-upload dz-icon"></i>
-                                    <div class="dz-text" id="addEditDropzoneText">Drag &amp; drop file here <br>or <span class="dz-browse">Browse File</span></div>
-                                    <div class="dz-hint">Allowed: XLSX, XLS (Max. 20 MB)</div>
+                                @* a plain file field like the text inputs (2026-12-17): the file name + Browse; a file may still be dropped on it *@
+                                <div class="adf-filefield" id="addEditDropzone">
+                                    <span class="adf-filefield-name empty" id="addEditDropzoneText">No file chosen</span>
+                                    <span class="adf-filefield-btn"><i class="fa fa-folder-open-o"></i> Browse</span>
                                 </div>
+                                <div class="adf-filefield-hint">Allowed: XLSX, XLS (Max. 20 MB)</div>
                                 <input type="file" id="addEditDocumentUpload" accept=".xlsx,.xls" style="position:absolute; width:1px; height:1px; opacity:0; overflow:hidden;" required>
                             </div>
                             <div class="col-md-6">

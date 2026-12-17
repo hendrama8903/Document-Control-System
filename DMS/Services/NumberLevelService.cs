@@ -29,12 +29,24 @@ namespace DMS.Services
             public DateTime? ScheduledDate { get; set; }
             public string ScheduledReason { get; set; }
             public string ScheduledBy { get; set; }
+            /// <summary>P12 (2026-12-17): categories with their own format (category code -> format code).</summary>
+            public Dictionary<string, string> CategoryFormats { get; set; } = new Dictionary<string, string>();
+            /// <summary>P12: the documents of each category with documents (category code -> count).</summary>
+            public Dictionary<string, int> CategoryDocuments { get; set; } = new Dictionary<string, int>();
         }
 
         /// <summary>The template of Level 1-4 (index 0-3): the New Document form asks the parts it uses ({PROCESS}).</summary>
         public static string[] Templates(DBContext db) =>
             OrgChangeService.Query(db, "SELECT dbo.fn_NumberFormat_Template(L.N) AS T FROM (VALUES (1), (2), (3), (4)) L (N) ORDER BY L.N")
                 .Select(r => r["T"] as string).ToArray();
+
+        /// <summary>P12: the template of each category with its own format (DOCUMENT_ID -> template), for the New Document form.</summary>
+        public static Dictionary<string, string> CategoryTemplates(DBContext db) =>
+            OrgChangeService.Query(db, @"SELECT CAST(M.DOCUMENT_ID AS VARCHAR(20)) AS ID,
+                       dbo.fn_NumberFormat_TemplateFor(TRY_CAST(M.LEVEL AS INT), M.DOCUMENT_CODE) AS T
+                FROM dbo.TB_M_DOCUMENT M JOIN dbo.TB_M_NUMBER_CATEGORY C ON C.DOCUMENT_CODE = M.DOCUMENT_CODE
+                WHERE ISNULL(M.DELETE_FLAG, 0) = 0")
+            .Where(r => r["T"] is string).ToDictionary(r => r["ID"] as string, r => r["T"] as string);
 
         // ---- Effective date of a change (P7, 2026-11-25) ----
         // A change may wait for the date the revised numbering guideline takes effect. Until then it is
@@ -86,7 +98,10 @@ namespace DMS.Services
                 ScheduledFormats = (next?["NEW_FORMATS"] as string)?.Split(','),
                 ScheduledDate = next?["EFFECTIVE_DATE"] as DateTime?,
                 ScheduledReason = next?["REASON"] as string,
-                ScheduledBy = next?["CHANGED_BY"] as string
+                ScheduledBy = next?["CHANGED_BY"] as string,
+                CategoryFormats = OrgChangeService.Query(db, "SELECT DOCUMENT_CODE, FORMAT_CODE FROM dbo.TB_M_NUMBER_CATEGORY")
+                    .ToDictionary(r => r["DOCUMENT_CODE"] as string, r => r["FORMAT_CODE"] as string, StringComparer.OrdinalIgnoreCase),
+                CategoryDocuments = NumberCategoryService.Documents(db)
             };
         }
 
@@ -115,6 +130,9 @@ namespace DMS.Services
             for (int i = 0; i < 4; i++)
             {
                 string p = (formats != null && i < formats.Count ? formats[i] : null)?.Trim().ToUpperInvariant();
+                if (string.IsNullOrEmpty(p)) p = null;
+                // a level without a format (Unassign Format, 2026-12-17) may stay so while another level changes
+                if (p == null && now.Formats[i] == null) { chosen[i] = null; continue; }
                 var f = library.FirstOrDefault(x => x.Code == p);
                 if (f == null) return "Level " + (i + 1) + ": choose a number format.";
                 bool unchanged = p == now.Formats[i];
@@ -204,6 +222,36 @@ namespace DMS.Services
         public static string CompanyCode(DBContext db) =>
             (OrgChangeService.Scalar(db, @"SELECT TOP 1 SYSTEM_CODE FROM dbo.TB_M_SYSTEM WHERE SYSTEM_TYPE = 'COMPANY_CODE'
                 ORDER BY CASE WHEN SYSTEM_CODE = 'HMMI' THEN 0 ELSE 1 END, SYSTEM_CODE") as string) ?? "HMMI";
+
+        /// <summary>
+        /// Releases the format of a level (2026-12-17), so the format can be deleted from the Library and
+        /// another one assigned later with Change Format. Only while the level has no documents and no
+        /// change is scheduled; logged with its reason. Until a format is assigned again the level gives
+        /// no number (sp_generate_doc_no). Returns an error, or null.
+        /// </summary>
+        public static string Unassign(DBContext db, int level, string reason, string user)
+        {
+            reason = (reason ?? "").Trim();
+            if (level < 1 || level > 4) return "Choose a level from 1 to 4.";
+            if (reason.Length < 5) return "Give the reason for the change.";
+            if (reason.Length > 500) reason = reason.Substring(0, 500);
+            var now = Get(db);
+            if (now.ScheduledLogId != null)
+                return "A change is already scheduled for " + now.ScheduledDate.Value.ToString("dd MMM yyyy") + ". Cancel it first.";
+            if (now.Formats[level - 1] == null) return "Level " + level + " has no format assigned.";
+            if (now.LevelDocuments[level - 1] > 0)
+                return "Level " + level + " has " + now.LevelDocuments[level - 1] + " document(s): its format stays so their numbers can be traced. Use Change Format to give it another one.";
+
+            var chosen = now.Formats.ToArray();
+            chosen[level - 1] = null;
+            OrgChangeService.Execute(db, @"
+                UPDATE dbo.TB_M_NUMBER_LEVEL SET FORMAT_CODE = NULL, CHANGED_BY = @U, CHANGED_DT = GETDATE() WHERE LEVEL_CODE = @L;
+                INSERT INTO dbo.TB_M_NUMBER_LEVEL_LOG (OLD_FORMATS, NEW_FORMATS, REASON, DOCUMENTS, CHANGED_BY, CHANGED_DT, EFFECTIVE_DATE, STATUS)
+                VALUES (@OLD, @NEW, @R, @D, @U, GETDATE(), CAST(GETDATE() AS DATE), 'APPLIED');",
+                ("@L", level), ("@OLD", string.Join(",", now.Formats)), ("@NEW", string.Join(",", chosen)),
+                ("@R", reason), ("@D", now.Documents), ("@U", user));
+            return null;
+        }
 
         /// <summary>Withdraws a change still waiting for its date. Returns an error, or null.</summary>
         public static string CancelScheduled(DBContext db, int logId, string user)

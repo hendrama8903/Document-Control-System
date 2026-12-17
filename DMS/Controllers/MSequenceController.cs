@@ -116,6 +116,40 @@ namespace DMS.Controllers
                 : Json(new { status = false, message = error });
         }
 
+        /// <summary>Releases the format of a level that has no documents (2026-12-17), with a reason.</summary>
+        [HttpPost]
+        public JsonResult UnassignLevelFormat(int level, string reason)
+        {
+            JsonResult denied = DenyWithoutNumberingMenu();
+            if (denied != null) return denied;
+            if (!HasPatternFunction()) return Json(new { status = false, message = "You are not authorized to change number formats." });
+            string error = Services.NumberLevelService.Unassign(db, level, reason, GetLoginUsername());
+            return error != null ? Json(new { status = false, message = error })
+                : Json(new { status = true, message = "Level " + level + " has no format now. Assign one with Change Format before its next document." });
+        }
+
+        /// <summary>P12 (2026-12-17): gives a category its own format, or (format empty) back to its level's.</summary>
+        [HttpPost]
+        public JsonResult SaveCategoryFormat(string category, string format, string reason)
+        {
+            JsonResult denied = DenyWithoutNumberingMenu();
+            if (denied != null) return denied;
+            if (!HasPatternFunction()) return Json(new { status = false, message = "You are not authorized to change number formats." });
+            string error = Services.NumberCategoryService.Save(db, category, format, reason, GetLoginUsername());
+            return error != null ? Json(new { status = false, message = error })
+                : Json(new { status = true, message = string.IsNullOrWhiteSpace(format)
+                    ? category + " follows the format of its level again. Numbers already given stay."
+                    : category + " has its own format now. New documents follow it; numbers already given stay." });
+        }
+
+        [HttpGet]
+        public JsonResult CategoryFormatLog(string category)
+        {
+            JsonResult denied = DenyWithoutNumberingMenu();
+            if (denied != null) return denied;
+            return Json(new { status = true, data = Services.NumberCategoryService.Log(db, category) });
+        }
+
         // ---- Number formats (P9, 2026-11-26): the template library; changed with MSEQUENCE-PATTERN ----
 
         [HttpGet]

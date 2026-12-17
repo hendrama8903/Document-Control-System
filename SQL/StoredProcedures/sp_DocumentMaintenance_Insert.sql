@@ -69,7 +69,9 @@ BEGIN TRY
 	END
 
 	-- the number format of this level (P9, 2026-11-26): which parts the number needs ({PROCESS}) comes from it
-	SET @NUMBER_TEMPLATE = dbo.fn_NumberFormat_Template(@LEVEL_CODE);
+	-- P12 (2026-12-17): the category's own format first, else the level's
+	SET @NUMBER_TEMPLATE = dbo.fn_NumberFormat_TemplateFor(@LEVEL_CODE,
+		(SELECT DOCUMENT_CODE FROM TB_M_DOCUMENT WHERE CAST(DOCUMENT_ID AS VARCHAR(255)) = @DOCUMENT_ID));
 
 		IF @DOCUMENT_TYPE = '02'
 		BEGIN

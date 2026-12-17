@@ -82,6 +82,29 @@ namespace DMS.Controllers
                 });
             ViewData["TemplateInfo"] = System.Text.Json.JsonSerializer.Serialize(templateInfo);
 
+            // The number format of each level (2026-12-17), shown read-only in the form: the format belongs to
+            // the level and is assigned in Master Data > Document Numbering, not per category.
+            var levelFormats = Services.NumberLevelService.Get(db);
+            var library = Services.NumberFormatService.List(db);
+            ViewData["NumberFormats"] = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                company = Services.NumberLevelService.CompanyCode(db),
+                samples = Services.NumberFormatService.Tokens.ToDictionary(t => t.Token, t => t.Sample),
+                levels = Enumerable.Range(1, 4).Select(l => new
+                {
+                    level = l,
+                    name = library.FirstOrDefault(f => f.Code == levelFormats.Formats[l - 1])?.Name,
+                    template = levelFormats.Templates[l - 1]
+                }),
+                // P12: categories with their own format (code -> name, template)
+                categories = levelFormats.CategoryFormats.ToDictionary(kv => kv.Key, kv =>
+                {
+                    var f = library.FirstOrDefault(x => x.Code == kv.Value);
+                    return new { name = f?.Name ?? kv.Value, template = f?.Template };
+                })
+            });
+            ViewData["NumberingUrl"] = (HttpContext.Session.GetString("menuURL") ?? "").Contains("/MSequence/Index") ? Url.Action("Index", "MSequence") : "";
+
             return View();
         }
 
